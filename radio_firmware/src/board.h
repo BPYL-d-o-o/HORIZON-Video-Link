@@ -1,5 +1,5 @@
 // Board wiring: RP2350 <-> LR2021. The only place pin numbers live; the board is chosen per build target (HZ_BOARD):
-//   HZ_BOARD_HAT     1  the Horizon HAT: Pico 2 + NiceRF LoRa2021F33 (Pi transmitter, receiver)
+//   HZ_BOARD_HAT     1  the Horizon HAT: RP2354A + NiceRF LoRa2021F33 (Pi transmitter, receiver)
 //   (2: retired)
 //   HZ_BOARD_AIR  3  integrated video TX board: Luckfox Pico, RP2354A and NiceRF LoRa2021F33 on one 51x31 mm
 //                         carrier (air_radio)
@@ -66,14 +66,13 @@
 #define PIN_RADIO_RESET 9   // output, active low
 
 #define HZ_BOARD_NAME   "hat"  /* firmware before 2026-11-25: "vlink" */
-// Host link (hat_tx only): the Raspberry Pi sends video records over SPI; the RP2350 is the SPI slave.
-// SPI1 pins. Mode 1 (CPOL 0, CPHA 1) so the Pi can hold CS low for a whole record burst.
-#define HOST_SPI        spi1
-// In SLAVE mode the block receives on its RX pin and transmits on its TX pin, so:
-#define PIN_HOST_MISO   8   // SPI1 RX  = data IN from the Pi   <-> Pi GPIO10 (MOSI)
-#define PIN_HOST_SCK    10  // SPI1 SCK                         <-> Pi GPIO11 (SCLK)
-#define PIN_HOST_MOSI   11  // SPI1 TX  = status OUT to the Pi  <-> Pi GPIO9  (MISO)
-#define PIN_HOST_CS     13  // SPI1 CSn                         <-> Pi GPIO8  (CE0)
+// Host link (hat_tx only): the Raspberry Pi 5's SPI0 master sends video records; the RP2354A is the SPI slave.
+// The HAT routes Pi MOSI to GP11 and Pi MISO to GP8: the hardware SPI1 slave can only receive on GP8/12 and send on
+// GP11, so the slave is a PIO state machine (HZ_HOST_PIO, mode 0), as on the Air. Probed on the RP2354A HAT.
+#define PIN_HOST_SCK    10  // <- Pi GPIO11 (SCLK)
+#define PIN_HOST_RX     11  // <- Pi GPIO10 (MOSI): video records into the RP2354A
+#define PIN_HOST_TX     8   // -> Pi GPIO9  (MISO): status frame out of the RP2354A
+#define PIN_HOST_CS     13  // <- Pi GPIO8  (CE0)
 #endif
 
 // Radio module defaults (the NiceRF LoRa2021F33 modules of boards 1..3): IRQ on DIO9, TCXO at 1.8 V, BUSY without
@@ -91,8 +90,8 @@
 #if HZ_BOARD == HZ_BOARD_GROUND_UNIT && defined(LIVE_TX)
 #error "the Ground Unit is a receiver board (ground_unit)"
 #endif
-#if defined(HZ_HOST_PIO) && HZ_BOARD == HZ_BOARD_HAT
-#error "HZ_HOST_PIO needs the Horizon Dev Air board (HZ_BOARD 3)"
+#if defined(LIVE_TX) && !defined(HZ_HOST_PIO)
+#error "the transmitter's host link is the PIO SPI slave (HZ_HOST_PIO)"
 #endif
 
 #define RADIO_SPI_HZ_SLOW 3000000u   // boot / config

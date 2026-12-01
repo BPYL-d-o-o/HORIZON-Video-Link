@@ -2,7 +2,7 @@
 #pragma once
 
 #ifdef HZ_PI
-/* SPI clock to the HAT's RP2350 (SPI1 slave, mode 1): the RP2350 slave allows up to 12.5 MHz. */
+/* SPI clock to the HAT's RP2354A (PIO slave, mode 0, at 150 MHz): clean to 12.5 MHz, corrupt at 16. */
 #define HZ_SPI_HZ_MAX 12500000u
 #else
 /* The Luckfox's SPI0 divides 198 MHz evenly: 14.2 gives 14.14 MHz. The RP2354A at 160 MHz is clean to 16.5 MHz and

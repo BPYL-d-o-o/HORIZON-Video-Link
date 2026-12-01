@@ -15,7 +15,7 @@ Set up and flash the hardware from the browser at **https://horizon.bpyl.si/** (
 | Part | What it is |
 | --- | --- |
 | Air unit, Horizon Dev Air | Luckfox Pico (RV1103) camera board with an RP2354 radio controller and an LR2021 module |
-| Air unit, Raspberry Pi 5 | A Pi 5 with a camera and the Horizon HAT (RP2350 + LR2021) |
+| Air unit, Raspberry Pi 5 | A Pi 5 with a camera and the Horizon HAT (RP2354A + NiceRF LR2021 module) |
 | Ground, Horizon Dev Ground Unit | USB receiver: RP2354 + Seeed Wio-LR2021 module, one SMA port per band (sub-GHz, 2.4 GHz) |
 | Ground, Horizon HAT | The same HAT as the Pi 5 Air unit, with the receiver firmware: plugged into the computer by its own USB port, no Pi needed. Which role it has depends only on the firmware the setup site puts on it |
 
