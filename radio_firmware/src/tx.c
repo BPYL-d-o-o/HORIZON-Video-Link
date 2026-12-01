@@ -1,4 +1,4 @@
-// The transmitter role (LIVE_TX builds: hat_tx, air_radio): the host link (SPI or PIO SPI), the slot loop,
+// The transmitter role (LIVE_TX builds: hat_tx, air_radio): the host link (PIO SPI slave), the slot loop,
 // identification, the firmware update over the host link.
 #include "common.h"
 
@@ -421,8 +421,7 @@ static bool host_small_record(const uint8_t* r) {
 }
 
 #ifdef HZ_HOST_PIO
-// SPI slave in PIO (air_radio), mode 0. Two state machines, each fed / drained by an endless DMA channel like the
-// SPI1 version below.
+// SPI slave in PIO (hat_tx, air_radio), mode 0. Two state machines, each fed / drained by an endless DMA channel.
 //   RX (MOSI -> ring):   0 wait 1 CS | 1 wait 0 CS | 2 mov isr,null | 3 wait 1 SCK | 4 in pins,1 | 5 wait 0 SCK | 6 jmp pin(CS) 1
 //                        wrap 6 -> 3. Autopush every 8 bits (MSB first). A deselect (CS high) seen after a bit
 //                        clears any partial byte, so every select starts on a byte boundary.
@@ -561,33 +560,6 @@ static void host_check_resync(void) {
     host_resyncs++;
     rec_n = 0;
     printf("H resync %lu\n", (unsigned long)host_resyncs);
-}
-#else
-static void host_spi_init(void) {
-    spi_init(HOST_SPI, 1000000);  // baud is irrelevant in slave mode (clock comes from the Pi)
-    spi_set_format(HOST_SPI, 8, SPI_CPOL_0, SPI_CPHA_1, SPI_MSB_FIRST);
-    spi_set_slave(HOST_SPI, true);
-    gpio_set_function(PIN_HOST_MISO, GPIO_FUNC_SPI);
-    gpio_set_function(PIN_HOST_SCK, GPIO_FUNC_SPI);
-    gpio_set_function(PIN_HOST_MOSI, GPIO_FUNC_SPI);
-    gpio_set_function(PIN_HOST_CS, GPIO_FUNC_SPI);
-    host_dma = dma_claim_unused_channel(true);
-    dma_channel_config c = dma_channel_get_default_config(host_dma);
-    channel_config_set_transfer_data_size(&c, DMA_SIZE_8);
-    channel_config_set_read_increment(&c, false);
-    channel_config_set_write_increment(&c, true);
-    channel_config_set_ring(&c, true, HOST_RING_BITS);  // wrap the write address
-    channel_config_set_dreq(&c, spi_get_dreq(HOST_SPI, false));
-    dma_channel_configure(host_dma, &c, host_ring, &spi_get_hw(HOST_SPI)->dr, dma_encode_endless_transfer_count(), true);
-    host_status_publish();
-    host_tx_dma = dma_claim_unused_channel(true);
-    dma_channel_config t = dma_channel_get_default_config(host_tx_dma);
-    channel_config_set_transfer_data_size(&t, DMA_SIZE_8);
-    channel_config_set_read_increment(&t, true);
-    channel_config_set_write_increment(&t, false);
-    channel_config_set_ring(&t, false, 5);  // wrap the read address inside the 32-byte frame
-    channel_config_set_dreq(&t, spi_get_dreq(HOST_SPI, true));
-    dma_channel_configure(host_tx_dma, &t, &spi_get_hw(HOST_SPI)->dr, host_status, dma_encode_endless_transfer_count(), true);
 }
 #endif
 
@@ -1157,8 +1129,8 @@ void tx_main(void) {
     host_status_publish();
     radio_start(host_status_publish, tx_wait);
 #ifdef HZ_HOST_PIO
-    printf("TX host=luckfox-pio spi_mode=0 sck=%u rx=%u tx=%u cs=%u\n", PIN_HOST_SCK, PIN_HOST_RX, PIN_HOST_TX,
-           PIN_HOST_CS);
+    printf("TX host=%s-pio spi_mode=0 sck=%u rx=%u tx=%u cs=%u\n", HZ_BOARD == HZ_BOARD_AIR ? "luckfox" : "pi",
+           PIN_HOST_SCK, PIN_HOST_RX, PIN_HOST_TX, PIN_HOST_CS);
 #endif
     run_live_tx();
 }

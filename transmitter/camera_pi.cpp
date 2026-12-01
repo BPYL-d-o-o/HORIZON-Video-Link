@@ -1,7 +1,8 @@
 // The Raspberry Pi 5's camera and H.265 encoder (camera.h): libcamera (its API is C++, hence this one C++ file),
 // and x265 in its own process (hz_x265, x265_encoder.c; x265 is GPL, so hz_vtx does not link it), fed over pipes.
 //
-// ISP noise reduction on: sensor noise costs bits at ~60 kbit/s. Only the newest frame is kept.
+// ISP noise reduction on: sensor noise costs bits at ~60 kbit/s. Only the newest frame is kept. The sensor runs at
+// sensor_rate() (the fastest whole multiple of --fps by default); main.c encodes every n-th frame.
 // x265: zero latency and gradual intra refresh instead of keyframes. With constrained intra, temporal MVP off, one
 // reference and no deblocking, a picture damaged by a lost packet is bit-exact again after the next refresh sweep.
 // rdoq-level 2, psy-rdoq / psy-rd 1, early-skip off and TU depth 2 beat plain superfast at this bitrate; slower
@@ -62,6 +63,7 @@ struct Pi {
     uint64_t latest_pts = 0, count = 0, seen = 0;
     FILE *src = nullptr;
     uint64_t period_us = 0, next_us = 0;
+    double sensor_fps = 0;  // the camera's frame rate (sensor_rate())
     pid_t enc = 0;
     FILE *to_enc = nullptr, *from_enc = nullptr;
     std::vector<uint8_t> au;
@@ -97,14 +99,13 @@ unsigned bit_depth(const PixelFormat &f) {  // "SBGGR10_CSI2P" -> 10
     return i == std::string::npos ? 0 : (unsigned)atoi(s.c_str() + i);
 }
 
-// The widest field of view among the modes that reach fps, then the most pixels: left to itself, libcamera picks by
-// output size only and can land on a mode that cannot reach the frame rate.
-std::optional<SensorConfiguration> pick_mode(Pi *c, double fps) {
+struct Mode { SensorConfiguration sc; double max_fps; uint64_t fov, px; };
+
+// Every sensor mode that delivers w x h YUV420, with its frame-rate limit and field of view.
+std::vector<Mode> list_modes(Pi *c) {
+    std::vector<Mode> v;
     std::unique_ptr<CameraConfiguration> raw = c->cam->generateConfiguration({StreamRole::Raw});
-    if (!raw) return std::nullopt;
-    std::optional<SensorConfiguration> best;
-    double best_fps = 0;
-    uint64_t best_fov = 0, best_px = 0;
+    if (!raw) return v;
     for (const PixelFormat &f : raw->at(0).formats().pixelformats()) {
         unsigned bd = bit_depth(f);
         if (!bd) continue;
@@ -124,17 +125,41 @@ std::optional<SensorConfiguration> pick_mode(Pi *c, double fps) {
             double mfps = 1e6 / (double)fd->second.min().get<int64_t>();
             uint64_t fov = cr != ci.end() ? (uint64_t)cr->second.max().get<Rectangle>().size().width *
                                                 cr->second.max().get<Rectangle>().size().height : 0;
-            uint64_t px = (uint64_t)s.width * s.height;
-            if (mfps < fps - 0.01) continue;
-            if (!best || fov > best_fov || (fov == best_fov && px > best_px)) {
-                best = sc; best_fps = mfps; best_fov = fov; best_px = px;
-            }
+            v.push_back({sc, mfps, fov, (uint64_t)s.width * s.height});
         }
     }
-    if (best) printf("camera: sensor mode %ux%u (max %.1f fps) for %.1f fps\n", best->outputSize.width,
-                     best->outputSize.height, best_fps, fps);
+    return v;
+}
+
+// The sensor's frame rate: --cam-fps, or auto: the fastest whole multiple of --fps (at most 120) that a mode with at
+// least 95 % of the widest field of view reaches. A faster sensor delivers each frame sooner (ov5647: 640x480 binned
+// at 60 fps is 16 ms from exposure to hz_vtx, the 1296x972 mode at 30 fps 23 ms) and its binned frames are less noisy,
+// so they cost fewer bits; main.c takes every n-th frame for --fps.
+double sensor_rate(const std::vector<Mode> &modes, const opts_t *o) {
+    if (o->cam_fps) return o->cam_fps;
+    uint64_t widest = 0;
+    for (const Mode &m : modes) widest = std::max(widest, m.fov);
+    double rate = o->fps;
+    for (const Mode &m : modes) {
+        if (m.fov * 100 < widest * 95) continue;
+        for (unsigned k = 2; o->fps * k <= 120 && o->fps * k <= m.max_fps + 0.01; k++) rate = std::max(rate, o->fps * k);
+    }
+    return rate;
+}
+
+// The widest field of view among the modes that reach fps, then the most pixels: left to itself, libcamera picks by
+// output size only and can land on a mode that cannot reach the frame rate.
+std::optional<SensorConfiguration> pick_mode(const std::vector<Mode> &modes, double fps) {
+    const Mode *best = nullptr;
+    for (const Mode &m : modes) {
+        if (m.max_fps < fps - 0.01) continue;
+        if (!best || m.fov > best->fov || (m.fov == best->fov && m.px > best->px)) best = &m;
+    }
+    if (best) printf("camera: sensor mode %ux%u (max %.1f fps) at %.1f fps\n", best->sc.outputSize.width,
+                     best->sc.outputSize.height, best->max_fps, fps);
     else printf("camera: no sensor mode reaches %.1f fps, using the default mode\n", fps);
-    return best;
+    if (!best) return std::nullopt;
+    return best->sc;
 }
 
 int open_camera(Pi *c, const opts_t *o) {
@@ -144,7 +169,9 @@ int open_camera(Pi *c, const opts_t *o) {
     c->cam = c->cm->cameras()[0];
     if (c->cam->acquire()) { fprintf(stderr, "hz: ERROR the camera is in use\n"); return -1; }
     c->acquired = true;
-    std::optional<SensorConfiguration> mode = pick_mode(c, o->fps);
+    std::vector<Mode> modes = list_modes(c);
+    c->sensor_fps = sensor_rate(modes, o);
+    std::optional<SensorConfiguration> mode = pick_mode(modes, c->sensor_fps);
     c->cfg = c->cam->generateConfiguration({StreamRole::VideoRecording});
     StreamConfiguration &sc = c->cfg->at(0);
     sc.size = Size(c->w, c->h);
@@ -183,7 +210,7 @@ int open_camera(Pi *c, const opts_t *o) {
     }
     c->cam->requestCompleted.connect(c, &Pi::done);
     ControlList ctl(c->cam->controls());
-    int64_t period = (int64_t)(1e6 / o->fps);
+    int64_t period = (int64_t)(1e6 / c->sensor_fps);
     ctl.set(controls::FrameDurationLimits, std::span<const int64_t, 2>({period, period}));
     ctl.set(controls::draft::NoiseReductionMode, controls::draft::NoiseReductionModeHighQuality);
     if (c->cam->start(&ctl)) { fprintf(stderr, "hz: ERROR the camera does not start\n"); return -1; }
@@ -298,6 +325,7 @@ extern "C" int camera_open(camera_t *cam, const opts_t *o, unsigned kbps, int *f
         if (!o->source && c->acquired) *fail = CAM_FAIL_CAMERA;
         return -1;
     }
+    if (c->sensor_fps > 0) cam->sensor_fps = (unsigned)(c->sensor_fps + 0.5);
     *fail = CAM_FAIL_ENCODER;
     return open_encoder(c, o, kbps);
 }

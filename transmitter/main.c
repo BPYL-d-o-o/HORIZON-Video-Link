@@ -88,7 +88,9 @@ static void usage(void) {
 #ifdef HZ_PI
         "hz_vtx: Horizon video link transmitter for the Raspberry Pi 5 + Horizon HAT (x265)\n"
         "  Raspberry Pi: --width/--height default 288x160, --keyint N = the intra-refresh period (default 120 = 4 s: no\n"
-        "  keyframes after the first, columns coded intra in turn), --util 0.9, --header-every 1.0, SPI mode 1 at 4 MHz.\n"
+        "  keyframes after the first, columns coded intra in turn), --util 0.85 (headroom: fewer skipped frames, less queue\n"
+        "  wait than 0.9), --header-every 1.0, SPI mode 0 at 4 MHz. --cam-fps default: the fastest whole multiple of --fps\n"
+        "  (ov5647: 60 for --fps 30, 640x480 binned: 7 ms fresher frames than 30 fps), --cam-fps 30 = the old behaviour.\n"
         "  --preset P         x265 preset (default superfast)   --x265-extra K=V:K=V  more x265 settings\n"
         "  --source FILE      test video instead of the camera: any file ffmpeg reads (converted once to the encode size\n"
         "                     and frame rate, centre-cropped, cached in ~/.cache/horizon) or a raw I420 .yuv; looped\n"
@@ -146,7 +148,7 @@ static int parse(int argc, char **argv, opts_t *o) {
                   .mirror = 1, .flip = 1, .tx_power = HZ_NO_PWR, .ctl = "/run/hz_vtx.ctl", .preset = "superfast", .x265_extra = ""};
 #ifdef HZ_PI
     /* the Pi's defaults; the service's control FIFO comes from its environment (pi_image/horizon_vtx.service) */
-    o->spi_hz = 4000000; o->spi_mode = 1; o->width = 288; o->height = 160; o->keyint = 120; o->util = 0.9;
+    o->spi_hz = 4000000; o->spi_mode = 0; o->width = 288; o->height = 160; o->keyint = 120; o->util = 0.85;
     o->header_every = 1.0;
     o->ctl = getenv("HORIZON_VTX_CTL") ? getenv("HORIZON_VTX_CTL") : "/tmp/horizon_vtx.ctl";
 #endif

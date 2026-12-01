@@ -60,15 +60,19 @@ endfunction()
 
 # Live video link on ONE fixed frequency, set in src/link_config.h (HZ_FREQ_HZ).
 # hat_tx: the Horizon HAT on a Raspberry Pi 5 (transmitter/, hz_vtx built with build_pi.sh); records from the Pi
-#           over SPI (hardware SPI1 slave), status back the same way; its USB port takes text commands.
+#           over SPI (a PIO slave, mode 0: the HAT's MOSI / MISO pins do not fit the hardware SPI1 slave, src/board.h),
+#           status back the same way; its USB port takes text commands.
 # hat_rx: receiver, forwards packets to the host over USB (the receiver apps).
+# The HAT's RP2354A has 2 MB of in-package flash: the callsign and pairing profile sit at the end of 2 MB.
 # Boot TX power (0.5 dBm units, -19..44): 44 = 22 dBm needs a proper supply; a board powered from a Pi's USB port
 # should be built with e.g. -DHZ_HAT_TX_POWER=-19 (hz_vtx --tx-power changes it at run time either way).
 set(HZ_HAT_TX_POWER 44 CACHE STRING "hat_tx boot TX power, 0.5 dBm units (-19..44)")
 hz_target(hat_tx)
-target_compile_definitions(hat_tx PRIVATE LIVE_TX TX_POWER_HALF_DBM=\(${HZ_HAT_TX_POWER}\))
-target_link_libraries(hat_tx hardware_dma hardware_flash)
+target_compile_definitions(hat_tx PRIVATE LIVE_TX HZ_HOST_PIO PICO_FLASH_SIZE_BYTES=2097152
+                           TX_POWER_HALF_DBM=\(${HZ_HAT_TX_POWER}\))
+target_link_libraries(hat_tx hardware_dma hardware_pio hardware_flash)
 hz_target(hat_rx)
+target_compile_definitions(hat_rx PRIVATE PICO_FLASH_SIZE_BYTES=2097152)
 target_link_libraries(hat_rx hardware_flash)  # pairing profile in flash (src/rx.c, "Pairing profile")
 
 # ground_unit: the same receiver on the Horizon Dev Ground Unit (rev B): RP2354A (2 MB in-package flash, so

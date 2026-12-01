@@ -213,8 +213,10 @@ static inline int hz_link_pending(hz_link_t *l) {
     if (l->depth < 0) { pthread_mutex_unlock(&l->lock); return -1; }
     int64_t in_flight = l->written - (int64_t)l->accepted;
     double now = hz_now(), last = l->acc_change_t > l->write_t ? l->acc_change_t : l->write_t;
-    if (in_flight > 64 || (in_flight > 0 && now - last > 0.04)) {
-        /* a record was lost on the wire (the RP2350 never counted it): resync rather than stall */
+    if (in_flight > 64 || in_flight < 0 || (in_flight > 0 && now - last > 0.04)) {
+        /* a record was lost on the wire (the RP2350 never counted it): resync rather than stall. Negative: records
+         * counted lost were taken after all (no status frame meanwhile, e.g. the identity frame's 300 ms right after
+         * start-up): without this the feeder would wait for p >= 0 forever. */
         l->written = l->accepted;
         in_flight = 0;
     }
