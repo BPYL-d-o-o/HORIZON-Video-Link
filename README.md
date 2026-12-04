@@ -18,6 +18,8 @@ Set up and flash the hardware from the browser at **https://horizon.bpyl.si/** (
 | Air unit, Raspberry Pi 5 | A Pi 5 with a camera and the Horizon HAT (RP2354A + NiceRF LR2021 module) |
 | Ground, Horizon Dev Ground Unit | USB receiver: RP2354 + Seeed Wio-LR2021 module, one SMA port per band (sub-GHz, 2.4 GHz) |
 | Ground, Horizon HAT | The same HAT as the Pi 5 Air unit, with the receiver firmware: plugged into the computer by its own USB port, no Pi needed. Which role it has depends only on the firmware the setup site puts on it |
+| Air, micro-VTx | Luckfox Pico Mini (RV1103) camera board with an RP2354A radio controller (SWD from the RV1103, no USB) and an LR2021: [micro-VTx/](micro-VTx/README.md) |
+| Ground, micro-VRx | USB receiver: RP2354A + bare LR2021, **receive only** (no PA supply): [micro-VRx/](micro-VRx/README.md) |
 
 Radio: LoRa SF5, 1 MHz, sub-GHz (150–960 MHz) or 2.4 GHz with frequency hopping. Every packet carries a CRC keyed
 with the pair's link ID (from the callsign), Reed-Solomon repair inside the packet, and block FEC across packets
@@ -35,6 +37,8 @@ with the pair's link ID (from the callsign), Reed-Solomon repair inside the pack
 | `desktop_receiver` | Horizon Receiver for Windows (Rust) |
 | `decoder` | The H.265 decoder: `hz_decoder.dll` of the Windows app (unmodified FFmpeg, reproducible build) |
 | `tools` | Build of the Windows app (`build_desktop_app.sh`) |
+| `micro-VTx` | The micro-VTx: its firmware build (`radio_firmware/src`, board 5), the install over adb, the clang build of `hz_vtx` for hosts without the SDK's x86 gcc |
+| `micro-VRx` | The micro-VRx: its receive-only firmware build (`radio_firmware/src`, board 6), USB flashing, the link check |
 | `test`, `*/test` | The tests: each folder's own in its `test/`, the runner and the end-to-end ones in `test/` |
 
 Builds need Linux or WSL: the Luckfox SDK for the Air's `hz_vtx` (`transmitter/build_luckfox.sh`), pico-sdk 2.x for

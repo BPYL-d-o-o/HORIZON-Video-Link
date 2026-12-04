@@ -5,6 +5,9 @@
 //                         carrier (air_radio)
 //   HZ_BOARD_GROUND_UNIT 4  Horizon Dev Ground Unit rev B: RP2354A and Seeed Wio-LR2021 on one USB receiver board
 //                         (ground_unit)
+//   HZ_BOARD_MICRO_VTX 5  micro-VTx: Luckfox Pico Mini (RV1103) host + RP2354A (no USB, SWD from the RV1103) + LR2021
+//                         (micro-VTx/, target micro_vtx)
+//   HZ_BOARD_MICRO_VRX 6  micro-VRx: RP2354A + bare LR2021 USB receiver, RECEIVE ONLY (micro-VRx/, target micro_vrx)
 #pragma once
 
 #include "hardware/spi.h"
@@ -12,11 +15,49 @@
 #define HZ_BOARD_HAT    1
 #define HZ_BOARD_AIR 3
 #define HZ_BOARD_GROUND_UNIT 4
+#define HZ_BOARD_MICRO_VTX 5
+#define HZ_BOARD_MICRO_VRX 6
 #ifndef HZ_BOARD
 #define HZ_BOARD HZ_BOARD_HAT
 #endif
 
-#if HZ_BOARD == HZ_BOARD_GROUND_UNIT
+#if HZ_BOARD == HZ_BOARD_MICRO_VTX
+#define HZ_BOARD_NAME   "micro-vtx"
+// Radio: LR2021 on SPI0, the same GPIOs as the Horizon HAT (TCXO 1.8 V, IRQ = DIO9, DIO6 = LF RF switch: the defaults
+// below). No module CE pin, no status LED (GP13 is the host's chip-select).
+#define RADIO_SPI       spi0
+#define PIN_RADIO_MISO  16  // SPI0 RX
+#define PIN_RADIO_NSS   5   // plain GPIO chip-select
+#define PIN_RADIO_SCK   18  // SPI0 SCK
+#define PIN_RADIO_MOSI  19  // SPI0 TX
+#define PIN_RADIO_BUSY  26  // input, no pull
+#define PIN_RADIO_IRQ   27  // input, no pull (LR2021 DIO9)
+#define PIN_RADIO_RESET 9   // output, active low
+// Host link: the Luckfox Pico Mini's SPI0 (M0) master, mode 0; a PIO state machine is the slave. GP14 (to RV1103
+// GPIO1_C6) is not used by this protocol and stays an input. RV1103 GPIO1_D2 / GPIO1_D3 = SWCLK / SWDIO, GPIO1_C7 = RUN.
+#define PIN_HOST_SCK    10  // <- RV1103 GPIO1_C1 SPI0_M0_CLK
+#define PIN_HOST_RX     11  // <- RV1103 GPIO1_C2 SPI0_M0_MOSI (video records into the RP2354A)
+#define PIN_HOST_TX     8   // -> RV1103 GPIO1_C3 SPI0_M0_MISO (status frame out of the RP2354A)
+#define PIN_HOST_CS     13  // <- RV1103 GPIO1_C0 SPI0_M0_CS0
+#elif HZ_BOARD == HZ_BOARD_MICRO_VRX
+#define HZ_BOARD_NAME   "micro-vrx"
+// Bare LR2021 on SPI0, the same GPIOs as the Horizon HAT; LDO mode, 32 MHz TCXO on XTA (supplied from 3V3 on the board,
+// so the VTCXO setting does not matter: 1.8 V as the other boards), IRQ = DIO9. USB only: no LED, no buttons, no SWD.
+// NO inductor from RFO to VR_PA: the PA has no supply. The board can only receive (HZ_RX_ONLY): no PA set-up, no
+// PA-offset calibration (it fails here, error bit 11), every transmit command is dropped in radio_hal.c.
+#define RADIO_SPI       spi0
+#define PIN_RADIO_MISO  16  // SPI0 RX
+#define PIN_RADIO_NSS   5   // plain GPIO chip-select
+#define PIN_RADIO_SCK   18  // SPI0 SCK
+#define PIN_RADIO_MOSI  19  // SPI0 TX
+#define PIN_RADIO_BUSY  26  // input, no pull
+#define PIN_RADIO_IRQ   27  // input, no pull (LR2021 DIO9)
+#define PIN_RADIO_RESET 9   // output, active low
+#define HZ_RX_ONLY      1
+// Bare chip: no 2.4 GHz front end on DIO5/7/8 (they stay at their reset state). DIO6 is still set up as the LF RF
+// switch, which only goes high while transmitting on the LF path: never on this board.
+#define RADIO_NO_HF_FRONT_END 1
+#elif HZ_BOARD == HZ_BOARD_GROUND_UNIT
 #define HZ_BOARD_NAME   "ground-unit"
 // Seeed Wio-LR2021 module on SPI0, 470 R series resistors at the module on every radio line (Seeed's design guide).
 // Pins from the board (Backplane first-board/boards/lora-node, rev B; same pin map as rev 1).
@@ -87,8 +128,15 @@
 #define RADIO_BUSY_PULLUP 0
 #endif
 
+#ifndef HZ_RX_ONLY
+#define HZ_RX_ONLY 0
+#endif
+
 #if HZ_BOARD == HZ_BOARD_GROUND_UNIT && defined(LIVE_TX)
 #error "the Ground Unit is a receiver board (ground_unit)"
+#endif
+#if HZ_RX_ONLY && defined(LIVE_TX)
+#error "a receive-only board (no PA supply) cannot run the transmitter"
 #endif
 #if defined(LIVE_TX) && !defined(HZ_HOST_PIO)
 #error "the transmitter's host link is the PIO SPI slave (HZ_HOST_PIO)"

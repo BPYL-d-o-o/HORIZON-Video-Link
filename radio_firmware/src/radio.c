@@ -54,8 +54,12 @@ bool radio_set_payload_len(uint8_t len) {
 bool radio_set_power(int8_t half_dbm) {
     if (half_dbm < -19) half_dbm = -19;  // the sub-GHz PA's minimum (-9.5 dBm); the 2.4 GHz path uses RADIO_HF_POWER
     g_req_power = half_dbm;
+#if HZ_RX_ONLY
+    return false;  // no PA on this board (board.h)
+#else
     return lr20xx_radio_common_set_tx_params(radio, g_hf ? RADIO_HF_POWER : half_dbm, LR20XX_RADIO_COMMON_RAMP_48_US) ==
            LR20XX_STATUS_OK;
+#endif
 }
 
 bool radio_retune(uint32_t hz) {
@@ -124,7 +128,12 @@ int radio_init(void) {
     // TCXO supply per module (board.h RADIO_TCXO_CTRL): 1.8 V on the NiceRF modules, 3.0 V on the Seeed Wio-LR2021
     CHK(5, lr20xx_system_set_tcxo_mode(radio, RADIO_TCXO_CTRL, 320000));  // 10 ms in 32 MHz steps
     CHK(6, lr20xx_system_clear_errors(radio));
+#if HZ_RX_ONLY
+    // No PA supply (board.h): every calibration but the PA offset, which fails without it (error bit 11).
+    CHK(7, lr20xx_system_calibrate(radio, 0x6F & ~LR20XX_SYSTEM_CALIB_PA_OFF_MASK));
+#else
     CHK(7, lr20xx_system_calibrate(radio, 0x6F));  // after TCXO is up (as in Semtech RAL)
+#endif
     {
         // A TCXO that did not start (wrong supply voltage: firmware for another module) fails calibration. The Ground
         // Unit stops here with a cause the host can show (radio_fail_cause()); the NiceRF boards only report it.
@@ -146,6 +155,7 @@ int radio_init(void) {
     // NiceRF LoRa2021F33-2G4, 2.4 GHz: DIO7 powers the front end, DIO8 switches it to its PA while transmitting, DIO5
     // high turns its LNA on (low = bypass, 12 dB less sensitive). On sub-GHz these pins must stay at their reset
     // state: DIO7 driven low cuts the sub-GHz output by about 20 dB.
+#ifndef RADIO_NO_HF_FRONT_END  // (a bare LR2021: no 2.4 GHz front end on DIO5/7/8)
     if (g_hf) {
         CHK(27, lr20xx_system_set_dio_function(radio, LR20XX_SYSTEM_DIO_7, LR20XX_SYSTEM_DIO_FUNC_GPIO_HIGH,
                                                LR20XX_SYSTEM_DIO_DRIVE_PULL_DOWN));
@@ -156,6 +166,7 @@ int radio_init(void) {
                                                LR20XX_SYSTEM_DIO_DRIVE_PULL_UP));
         sleep_ms(2);  // front-end supply settling
     }
+#endif
 #endif  // RADIO_NO_FRONT_END (the Wio-LR2021: no RF switch or front end on its DIOs)
 
     CHK(10, lr20xx_radio_common_set_pkt_type(radio, LR20XX_RADIO_COMMON_PKT_TYPE_LORA));
@@ -216,8 +227,12 @@ int radio_init(void) {
         .pa_lf_slices     = 7,
         .pa_hf_duty_cycle = 30,
     };
+#if HZ_RX_ONLY
+    (void)pa; (void)pa_hf;  // no PA supply (board.h): the PA is never set up
+#else
     CHK(17, lr20xx_radio_common_set_pa_cfg(radio, g_hf ? &pa_hf : &pa));
     CHK(18, lr20xx_radio_common_set_tx_params(radio, g_hf ? RADIO_HF_POWER : g_req_power, LR20XX_RADIO_COMMON_RAMP_48_US));
+#endif
 
     // Stay in FS between TX/RX so the PLL stays locked (fast turnaround on a single carrier).
     CHK(19, lr20xx_radio_common_set_rx_tx_fallback_mode(radio, LR20XX_RADIO_FALLBACK_FS));

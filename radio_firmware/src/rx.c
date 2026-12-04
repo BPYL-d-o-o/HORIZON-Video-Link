@@ -144,6 +144,16 @@ static void host_command(char* line) {
         if (who_line(l, sizeof l) > 0) c_msg("%s", l);
         return;
     }
+#if HZ_RX_ONLY
+    // Receive-only board (board.h): no uplink. P and I always need one; F and H need one while there is a link (without
+    // a link they retune this receiver only, as below). Changes are made on the transmitter side; this receiver follows
+    // what the transmitter announces (power, hop plan).
+    if (c == 'P' || c == 'I' || ((c == 'F' || c == 'H') && g_locked)) {
+        c_msg("C fail receive-only board: no uplink (change it on the transmitter; %s)\n",
+              c == 'P' || c == 'I' ? "this receiver follows its announcements" : "L / H work here without a link");
+        return;
+    }
+#endif
     if (c == 'I') {  // I <hex blob>: the transmitter's callsign, over the air
         const char* h = line + 1;
         while (*h == ' ') h++;
@@ -232,6 +242,11 @@ static void host_poll(void) {
 
 // Sends the pending command in command slot `seq`, whose video packet would end at `end`.
 static bool rx_send_cmd(uint64_t end, uint16_t seq) {
+#if HZ_RX_ONLY
+    (void)end; (void)seq;
+    rq.state = RQ_IDLE;  // (never queued on this board: host_command() refuses every uplink command)
+    return false;
+#endif
     // 1 ms after the nominal packet start: the TX listens from right after its previous packet until 0.7 ms before
     // the slot ends, and a 16-byte command takes ~2.2 ms on air.
     uint64_t start = end - AIR_US + 1000;
@@ -369,10 +384,17 @@ static void report(bool locked) {
     if (time_us_32() - last_report < 1000000) return;
     last_report = time_us_32();
     char l[200];
+#if HZ_RX_ONLY  // plus the transmit commands the HAL dropped (must stay 0)
+    int n = snprintf(l, sizeof l, "S ok=%lu crc=%lu lvl=%lu miss=%lu wrong=%lu late=%lu acq=%lu locked=%d out_dropped=%lu tx_blocked=%lu\n",
+                     (unsigned long)st.ok, (unsigned long)st.crc, (unsigned long)st.lvl, (unsigned long)st.miss,
+                     (unsigned long)st.wrong, (unsigned long)st.late, (unsigned long)st.acq, locked,
+                     (unsigned long)out_dropped, (unsigned long)radio_hal_tx_blocked());
+#else
     int n = snprintf(l, sizeof l, "S ok=%lu crc=%lu lvl=%lu miss=%lu wrong=%lu late=%lu acq=%lu locked=%d out_dropped=%lu\n",
                      (unsigned long)st.ok, (unsigned long)st.crc, (unsigned long)st.lvl, (unsigned long)st.miss,
                      (unsigned long)st.wrong, (unsigned long)st.late, (unsigned long)st.acq, locked,
                      (unsigned long)out_dropped);
+#endif
     out_append(l, n);
     if (g_hop.n)  // hopping: plan as hop=n,spacing_hz (fixed: no hop=)
         n = snprintf(l, sizeof l, "C cfg freq_hz=%lu pwr=%d locked=%d hop=%u,%lu link=%u\n", (unsigned long)g_freq_hz,
@@ -750,6 +772,9 @@ void rx_main(void) {
     if (!hop_retune()) printf("radio: retune to the profile's plan failed\n");
     printf("RX id=%s freq_hz=%lu slot_us=%u profile=%s\n", g_id, (unsigned long)g_freq_hz, SLOT_US,
            g_prof_saved ? "saved" : "default");
+#if HZ_RX_ONLY
+    printf("RX receive-only board=%s: transmit disabled, PA-offset calibration skipped\n", HZ_BOARD_NAME);
+#endif
     run_rx();
 }
 #endif

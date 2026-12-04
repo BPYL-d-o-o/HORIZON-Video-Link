@@ -1,6 +1,9 @@
 # ---- build outputs (rebuild from source)
 radio_firmware/build/
 transmitter/build/
+micro-VTx/build/
+micro-VRx/build/
+luckfox_image/build/
 
 # ---- Python environments and packaged apps
 .venv/

@@ -114,9 +114,22 @@ lr20xx_hal_status_t lr20xx_hal_wakeup(const void* context) {
     return radio_hal_wait_busy_low(100000) ? LR20XX_HAL_STATUS_OK : LR20XX_HAL_STATUS_ERROR;
 }
 
+#if HZ_RX_ONLY
+// Receive-only board (board.h: no PA supply): no command that starts a transmission ever reaches the radio, whatever
+// the code above asks. Dropped: SetTx 0x020D, SetTxTestMode 0x020E, ConfigureAutoTxRx 0x0211, BLE SetTx 0x0262.
+static uint32_t s_tx_blocked;
+uint32_t radio_hal_tx_blocked(void) { return s_tx_blocked; }
+static bool tx_opcode(const uint8_t* c, uint16_t n) {
+    return n >= 2 && c[0] == 0x02 && (c[1] == 0x0D || c[1] == 0x0E || c[1] == 0x11 || c[1] == 0x62);
+}
+#endif
+
 lr20xx_hal_status_t lr20xx_hal_write(const void* context, const uint8_t* command, const uint16_t command_length,
                                      const uint8_t* data, const uint16_t data_length) {
     (void)context;
+#if HZ_RX_ONLY
+    if (tx_opcode(command, command_length)) { s_tx_blocked++; return LR20XX_HAL_STATUS_OK; }
+#endif
     wait_busy();
     nss_low();
     spi_write_blocking(RADIO_SPI, command, command_length);

@@ -355,6 +355,7 @@ static inline const char *hz_board_name(unsigned board) {
     switch (board) {
     case 1: return "hat";
     case 3: return "air";
+    case 5: return "micro-vtx";
     default: return "unknown";
     }
 }

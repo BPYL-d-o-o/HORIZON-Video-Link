@@ -1129,7 +1129,7 @@ void tx_main(void) {
     host_status_publish();
     radio_start(host_status_publish, tx_wait);
 #ifdef HZ_HOST_PIO
-    printf("TX host=%s-pio spi_mode=0 sck=%u rx=%u tx=%u cs=%u\n", HZ_BOARD == HZ_BOARD_AIR ? "luckfox" : "pi",
+    printf("TX host=%s-pio spi_mode=0 sck=%u rx=%u tx=%u cs=%u\n", HZ_BOARD == HZ_BOARD_AIR || HZ_BOARD == HZ_BOARD_MICRO_VTX ? "luckfox" : "pi",
            PIN_HOST_SCK, PIN_HOST_RX, PIN_HOST_TX, PIN_HOST_CS);
 #endif
     run_live_tx();
