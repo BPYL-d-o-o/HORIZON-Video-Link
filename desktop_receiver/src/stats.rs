@@ -7,7 +7,6 @@ pub const STAT_FIELDS: &[(&str, &str, &str)] = &[
     ("rssi_dbm", "RSSI (packet)", "dBm"),
     ("rssi_sig_dbm", "RSSI (signal)", "dBm"),
     ("snr_db", "SNR", "dB"),
-    ("noise_dbm", "Channel RSSI before packet", "dBm"),
     ("lq_pct", "Link quality", "%"),
     ("pps", "Packets received", "/s"),
     ("data_pps", "Video packets", "/s"),
@@ -17,15 +16,14 @@ pub const STAT_FIELDS: &[(&str, &str, &str)] = &[
     ("blocks_ok_ps", "Video packets received", "/s"),
     ("blocks_lost_ps", "Video packets lost", "/s"),
     ("block_loss_pct", "Video packet loss (1 s)", "%"),
-    ("repaired_ps", "Damaged packets repaired", "/s"),
+    ("repaired_ps", "Damaged packets repaired (in-packet RS)", "/s"),
+    ("fec_rebuilt_ps", "Video packets rebuilt from parity", "/s"),
     ("fps", "Decoded frame rate", "fps"),
     ("video_kbps", "Video bitrate", "kbit/s"),
-    ("latency_ms", "Link latency (needs --stamp)", "ms"),
     ("decode_ms", "Decode time", "ms"),
-    ("display_ms", "Decode -> on screen", "ms"),
     ("foff_hz", "Frequency offset", "Hz"),
     ("timing_us", "Packet timing error", "us"),
-    ("div_saved_ps", "Diversity: packets only another receiver got", "/s"),
+    ("noise_scan_dbm", "Noise on the link's channels (scan)", "dBm"),
 ];
 /// Running totals, after the statistics in stats.csv.
 pub const TOTAL_FIELDS: &[&str] = &[
@@ -38,12 +36,11 @@ pub const TOTAL_FIELDS: &[&str] = &[
     "decode_errors",
     "resyncs",
     "out_dropped",
-    "aus_dropped",
     "repaired",
-    "crc32_bad",
+    "fec_rebuilt",
     "idents",
     "held",
-    "concealed",
+    "skipped",
 ];
 
 /// One sample: the time (unix seconds) and a value per STAT_FIELDS entry (None: nothing to average), plus totals.
@@ -95,7 +92,6 @@ struct Pk {
     snr: f32,
     foff: f32,
     dt: f32,
-    noise: f32,
     filler: bool,
 }
 
@@ -105,6 +101,9 @@ pub struct Stats {
     miss: VecDeque<(f64, bool)>, // (t, crc failure)
     blk: VecDeque<(f64, bool)>,  // (t, lost)
     rep: VecDeque<f64>,
+    rebuilt: VecDeque<f64>,
+    /// the newest noise scan's estimate on the link's channels: (t, dBm)
+    scan: Option<(f64, f32)>,
     frm: VecDeque<(f64, usize, f64)>, // (t, bytes, decode ms)
     tot: Vec<u64>,
 }
@@ -131,6 +130,8 @@ impl Default for Stats {
             miss: VecDeque::new(),
             blk: VecDeque::new(),
             rep: VecDeque::new(),
+            rebuilt: VecDeque::new(),
+            scan: None,
             frm: VecDeque::new(),
             tot: vec![0; TOTAL_FIELDS.len()],
         }
@@ -155,10 +156,10 @@ impl Stats {
             snr: r.snr,
             foff: r.foff_hz,
             dt: r.timing_us,
-            noise: r.noise,
             filler,
         });
     }
+    /// a slot without a usable packet. (Its M line's channel RSSI is not noise: the transmitter was sending in it.)
     pub fn missed(&mut self, t: f64, crc: bool) {
         self.inc("misses", 1);
         self.miss.push_back((t, crc));
@@ -170,6 +171,25 @@ impl Stats {
     pub fn repaired(&mut self, t: f64) {
         self.inc("repaired", 1);
         self.rep.push_back(t);
+    }
+    /// a slot the receiver spent on the noise scan (parity it did not need): neither received nor missed
+    pub fn skipped(&mut self) {
+        self.inc("skipped", 1);
+    }
+    /// a lost video packet rebuilt by the block FEC
+    pub fn fec_rebuilt(&mut self, t: f64) {
+        self.inc("fec_rebuilt", 1);
+        self.rebuilt.push_back(t);
+    }
+    /// the noise on the link's channels from the Ground's scan (noise.rs estimate)
+    pub fn noise_scan(&mut self, t: f64, dbm: f32) {
+        self.scan = Some((t, dbm));
+    }
+    /// output lines the Ground dropped (its S line's running count): gaps in what reached us
+    pub fn out_dropped(&mut self, n: u64) {
+        if let Some(i) = TOTAL_FIELDS.iter().position(|f| *f == "out_dropped") {
+            self.tot[i] = n;
+        }
     }
     pub fn frame(&mut self, t: f64, bytes: usize, decode_ms: f64) {
         self.inc("frames", 1);
@@ -202,6 +222,9 @@ impl Stats {
         while self.rep.front().is_some_and(|t| *t < lim) {
             self.rep.pop_front();
         }
+        while self.rebuilt.front().is_some_and(|t| *t < lim) {
+            self.rebuilt.pop_front();
+        }
         while self.frm.front().is_some_and(|f| f.0 < lim) {
             self.frm.pop_front();
         }
@@ -218,9 +241,14 @@ impl Stats {
         set("rssi_dbm", mean(pk.iter().map(|p| p.rssi as f64)));
         set("rssi_sig_dbm", mean(pk.iter().map(|p| p.rsig as f64)));
         set("snr_db", mean(pk.iter().map(|p| p.snr as f64)));
+        // The noise comes only from the Ground's scan, taken while the transmitter is silent or on another channel
+        // (command slots, parity slots it skipped): the channel RSSI in P and M lines includes our own signal.
+        // Shown while recent.
         set(
-            "noise_dbm",
-            mean(pk.iter().filter(|p| p.noise.abs() < 4000.0).map(|p| p.noise as f64)),
+            "noise_scan_dbm",
+            self.scan
+                .filter(|(t, _)| now - t <= 10.0)
+                .map(|(_, v)| (v as f64 * 10.0).round() / 10.0),
         );
         set(
             "lq_pct",
@@ -246,6 +274,7 @@ impl Stats {
             }),
         );
         set("repaired_ps", Some(self.rep.len() as f64));
+        set("fec_rebuilt_ps", Some(self.rebuilt.len() as f64));
         set("fps", Some(self.frm.len() as f64));
         set(
             "video_kbps",
@@ -268,8 +297,8 @@ mod tests {
     #[test]
     fn header_matches_python_columns() {
         let h = Sample::csv_header();
-        assert!(h.starts_with("time,rssi_dbm,rssi_sig_dbm,snr_db,noise_dbm,lq_pct,pps,"));
-        assert!(h.trim_end().ends_with("idents,held,concealed"));
+        assert!(h.starts_with("time,rssi_dbm,rssi_sig_dbm,snr_db,lq_pct,pps,"));
+        assert!(h.trim_end().ends_with("fec_rebuilt,idents,held,skipped"));
     }
     #[test]
     fn link_quality_counts_misses() {

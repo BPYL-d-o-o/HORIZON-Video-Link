@@ -1,6 +1,7 @@
 // The receiver role (hat_rx, ground_unit): acquisition and tracking, packets to the host over USB, the pairing
 // profile, commands to the transmitter.
 #include "common.h"
+#include "parity_skip.h"
 
 #ifndef LIVE_TX
 static const char HEX[] = "0123456789abcdef";
@@ -8,10 +9,15 @@ static const char HEX[] = "0123456789abcdef";
 // USB output is buffered and written while the radio is listening.
 // P (packet) line: P seq ch mode rssi_pkt rssi_sig snr foff dt rssi_pre hex
 //   rssi_* in 0.5 dB units, snr in 0.25 dB units, foff in Hz, dt = arrival
-//   minus expected end (us, 0 in acquisition), rssi_pre = channel RSSI when the
-//   RX window opened (0.5 dB units, 9999 = not measured), mode A=acquire T=track.
+//   minus expected end (us, 0 in acquisition), rssi_pre = channel RSSI read after the
+//   RX window opened (0.5 dB units, 9999 = not measured). Not the noise: in P and M lines
+//   alike the transmitter is sending on that channel then (it usually lands inside the
+//   packet). The noise is the N lines' (the scan). mode A=acquire T=track.
 // M (miss) line: M seq ch reason rssi_pre   reason: T timeout, C crc, L length,
 //   W wrong seq, K skipped (too late to open the window), O other IRQ.
+// Z (skip) line: Z seq ch   a slot not listened to on purpose: parity this receiver did not need, spent on the
+//   noise scan (parity_skip.h). Neither received nor missed. S lines count them: skip=, and skip_bad= for video found
+//   in a skipped slot (the parity count was wrong; it is learned again).
 static char outbuf[8192];
 static unsigned outlen;
 static uint32_t out_dropped;
@@ -25,7 +31,7 @@ static void flush_out(void) {
     if (outlen) { fwrite(outbuf, 1, outlen, stdout); fflush(stdout); outlen = 0; }
 }
 
-typedef struct { uint32_t ok, crc, lvl, miss, wrong, acq, late; int rssi2, rsig2, snr, foff; } rx_stats_t;
+typedef struct { uint32_t ok, crc, lvl, miss, wrong, acq, late, skip, skip_bad; int rssi2, rsig2, snr, foff; } rx_stats_t;
 static rx_stats_t st;
 static uint32_t last_report;
 
@@ -37,8 +43,10 @@ static uint32_t last_report;
 //                             I <hex blob>  set the transmitter's callsign (sent in parts of 7 bytes)
 //                             K  read the pairing profile;  K <centre_hz> <n> <spacing_hz> <pwr_half_dbm> <link>  save
 //                               it (flash) and retune to it now
+//                             N  noise scan range ("Noise scan" below)
 // RP2350 -> host:  "C ..." lines (cfg once per second, plus one line per step of a change);
-//                  "I seq part parts <20 hex digits>" for every ident packet heard (the TX's identification).
+//                  "I seq part parts <20 hex digits>" for every ident packet heard (the TX's identification);
+//                  "N ..." noise scan results.
 enum { RQ_IDLE, RQ_WAIT, RQ_SENT, RQ_ACKED };
 static struct { uint8_t state, tries; vcmd_t c; uint16_t sent_seq; } rq;
 static uint8_t rq_id;
@@ -77,9 +85,13 @@ static void rx_queue_call_part(void) {
 }
 
 // Pairing profile (layout in common.h): the setup site writes the same one to the receiver and the transmitter, so a
-// restart of either brings the pair back together. Over-the-air changes (F / H / P) are not saved. Older profile
+// restart of either brings the pair back together. Confirmed over-the-air changes update the boot profile. Older profile
 // versions are not read: the receiver starts on the build's default until it is paired again.
 static bool g_prof_saved;
+static uint32_t g_prof_hz;
+static hop_t g_prof_hop;
+static int8_t g_prof_pwr;
+static bool g_save_profile;
 static void prof_load(void) {
     const uint8_t* f = (const uint8_t*)(XIP_BASE + PROF_FLASH_OFF);
     link_set(link_of(LINK_DEFAULT_BLOB, sizeof LINK_DEFAULT_BLOB));
@@ -95,10 +107,31 @@ static void prof_load(void) {
     if (!hop_valid(hz, &h) || pwr < VPWR_MIN || pwr > VPWR_MAX) return;
     g_freq_hz = hz; hop_set(&h); g_pwr = pwr;
     g_prof_saved = true;
+    g_prof_hz = hz; g_prof_hop = h; g_prof_pwr = pwr;
 }
 static void prof_print(const char* what) {
-    c_msg("K %s freq_hz=%lu hop=%u,%lu pwr=%d saved=%d link=%u\n", what, (unsigned long)g_freq_hz, g_hop.n,
-          (unsigned long)g_hop.step_khz * 1000u, g_pwr, g_prof_saved, g_link);
+    const hop_t* h = g_prof_saved ? &g_prof_hop : &g_hop;
+    c_msg("K %s freq_hz=%lu hop=%u,%lu pwr=%d saved=%d link=%u persistent=1\n", what,
+          (unsigned long)(g_prof_saved ? g_prof_hz : g_freq_hz), h->n,
+          (unsigned long)h->step_khz * 1000u, g_prof_saved ? g_prof_pwr : g_pwr, g_prof_saved, g_link);
+}
+
+static bool prof_store(uint32_t hz, const hop_t* hop, int8_t pwr, uint16_t link) {
+    if (pwr < VPWR_MIN) pwr = VPWR_MIN;  // 2.4 GHz power is fixed by the radio
+    static uint8_t page[FLASH_PAGE_SIZE];
+    memset(page, 0xFF, sizeof page);
+    prof_encode(page, hz, hop, pwr, link);
+    const void* flash = (const void*)(XIP_BASE + PROF_FLASH_OFF);
+    if (memcmp(flash, page, PROF_LEN)) {
+        uint32_t ir = save_and_disable_interrupts();
+        flash_range_erase(PROF_FLASH_OFF, FLASH_SECTOR_SIZE);
+        flash_range_program(PROF_FLASH_OFF, page, FLASH_PAGE_SIZE);
+        restore_interrupts(ir);
+        if (memcmp(flash, page, PROF_LEN)) { c_msg("C fail profile (flash write)\n"); return false; }
+    }
+    g_prof_saved = true;
+    g_prof_hz = hz; g_prof_hop = *hop; g_prof_pwr = pwr;
+    return true;
 }
 // "K" reads the profile; "K <centre_hz> <n> <spacing_hz> <pwr_half_dbm> [<link>]" saves it and retunes to it now
 // (without a link the current one is kept).
@@ -117,15 +150,8 @@ static void prof_command(const char* s) {
     uint32_t centre; hop_t h;
     snprintf(plan, sizeof plan, "%lu %lu %lu", hz, n, step);
     if (!hop_parse(plan, &centre, &h) || pwr < VPWR_MIN || pwr > VPWR_MAX) { c_msg("C fail profile range\n"); return; }
-    static uint8_t page[FLASH_PAGE_SIZE];
-    memset(page, 0xFF, sizeof page);
-    prof_encode(page, centre, &h, (int8_t)pwr, (uint16_t)link);
-    uint32_t ir = save_and_disable_interrupts();   // ~50 ms: a few slots are missed, nothing else
-    flash_range_erase(PROF_FLASH_OFF, FLASH_SECTOR_SIZE);
-    flash_range_program(PROF_FLASH_OFF, page, FLASH_PAGE_SIZE);
-    restore_interrupts(ir);
-    if (memcmp((const void*)(XIP_BASE + PROF_FLASH_OFF), page, PROF_LEN)) { c_msg("C fail profile (flash write)\n"); return; }
-    g_prof_saved = true;
+    if (!prof_store(centre, &h, (int8_t)pwr, (uint16_t)link)) return;
+    g_save_profile = false;
     g_alt_hz = g_freq_hz; g_alt_hop = g_hop;        // searching still tries the old plan
     g_freq_hz = centre; hop_set(&h); g_pwr = (int8_t)pwr;
     link_set((uint16_t)link);
@@ -134,11 +160,14 @@ static void prof_command(const char* s) {
     prof_print("saved");
 }
 
+static void nz_command(const char* s);
+
 static void host_command(char* line) {
     unsigned long v = 0;
     long sv = 0;
     char c = line[0];
     if (c == 'K') { prof_command(line + 1); return; }
+    if (c == 'N') { nz_command(line + 1); return; }
     if (c == 'W') {
         char l[208];
         if (who_line(l, sizeof l) > 0) c_msg("%s", l);
@@ -298,6 +327,7 @@ static void rx_handle_ack(const uint8_t* p) {
         hop_t h = {a.hn, a.hstep};
         if (!(a.flags & CMD_F_HOP)) h.n = 0;
         if (!hop_same(&h, &g_hop) || (h.n && a.hz != g_freq_hz)) {
+            g_save_profile = false;  // the transmitter announced a different plan
             g_alt_hz = g_freq_hz; g_alt_hop = g_hop;
             if (h.n) g_freq_hz = a.hz;
             hop_set(&h);
@@ -306,6 +336,10 @@ static void rx_handle_ack(const uint8_t* p) {
             c_msg("C txhop freq_hz=%lu n=%u spacing_hz=%lu (reported by the transmitter)\n",
                   (unsigned long)g_freq_hz, g_hop.n, (unsigned long)g_hop.step_khz * 1000u);
         }
+        // Only persist what the paired Air says it has committed. Verify reception on that plan before writing.
+        int8_t stored_pwr = g_pwr < VPWR_MIN ? VPWR_MIN : g_pwr;
+        g_save_profile = p[PLAN_SAVED_BYTE] == 1 && (a.flags & CMD_F_PWR) && a.hz == g_freq_hz
+            && (!g_prof_saved || g_prof_hz != a.hz || !hop_same(&h, &g_prof_hop) || g_prof_pwr != stored_pwr);
         return;
     }
     if (a.id == rq.c.id && rq.state == RQ_ACKED) return;  // another copy of the ACK for our own command
@@ -334,6 +368,7 @@ static uint16_t rx_apply(uint16_t n16) {
         else { c_msg("C applied call (%u parts): the transmitter stored the callsign\n", g_up_n); g_up_n = 0; }
         return 0;
     }
+    g_save_profile = false;
     if (rq.c.flags & CMD_F_PWR) g_pwr = rq.c.pwr;
     if (rq.c.flags & CMD_F_HOP) {
         g_alt_hz = g_freq_hz; g_alt_hop = g_hop;
@@ -379,21 +414,28 @@ static void queue_miss(uint32_t seq, char reason, int pre2) {
     int n = snprintf(l, sizeof l, "M %lu %u %c %d\n", (unsigned long)seq, (unsigned)chan_idx(seq), reason, pre2);
     out_append(l, n);
 }
+// "Z seq ch": a slot not listened to on purpose (parity this receiver does not need, spent on the noise scan).
+static void queue_skip(uint32_t seq) {
+    char l[32];
+    int n = snprintf(l, sizeof l, "Z %lu %u\n", (unsigned long)seq, (unsigned)chan_idx(seq));
+    out_append(l, n);
+}
 
 static void report(bool locked) {
     if (time_us_32() - last_report < 1000000) return;
     last_report = time_us_32();
-    char l[200];
+    char l[240];
 #if HZ_RX_ONLY  // plus the transmit commands the HAL dropped (must stay 0)
-    int n = snprintf(l, sizeof l, "S ok=%lu crc=%lu lvl=%lu miss=%lu wrong=%lu late=%lu acq=%lu locked=%d out_dropped=%lu tx_blocked=%lu\n",
+    int n = snprintf(l, sizeof l, "S ok=%lu crc=%lu lvl=%lu miss=%lu wrong=%lu late=%lu acq=%lu locked=%d out_dropped=%lu skip=%lu skip_bad=%lu tx_blocked=%lu\n",
                      (unsigned long)st.ok, (unsigned long)st.crc, (unsigned long)st.lvl, (unsigned long)st.miss,
                      (unsigned long)st.wrong, (unsigned long)st.late, (unsigned long)st.acq, locked,
-                     (unsigned long)out_dropped, (unsigned long)radio_hal_tx_blocked());
+                     (unsigned long)out_dropped, (unsigned long)st.skip, (unsigned long)st.skip_bad,
+                     (unsigned long)radio_hal_tx_blocked());
 #else
-    int n = snprintf(l, sizeof l, "S ok=%lu crc=%lu lvl=%lu miss=%lu wrong=%lu late=%lu acq=%lu locked=%d out_dropped=%lu\n",
+    int n = snprintf(l, sizeof l, "S ok=%lu crc=%lu lvl=%lu miss=%lu wrong=%lu late=%lu acq=%lu locked=%d out_dropped=%lu skip=%lu skip_bad=%lu\n",
                      (unsigned long)st.ok, (unsigned long)st.crc, (unsigned long)st.lvl, (unsigned long)st.miss,
                      (unsigned long)st.wrong, (unsigned long)st.late, (unsigned long)st.acq, locked,
-                     (unsigned long)out_dropped);
+                     (unsigned long)out_dropped, (unsigned long)st.skip, (unsigned long)st.skip_bad);
 #endif
     out_append(l, n);
     if (g_hop.n)  // hopping: plan as hop=n,spacing_hz (fixed: no hop=)
@@ -410,6 +452,136 @@ static int rssi_now2(void) {
     uint8_t h = 0;
     if (lr20xx_radio_common_get_rssi_inst(radio, &r, &h) != LR20XX_STATUS_OK) return 9999;
     return 2 * r - h;
+}
+
+// Noise scan: channel RSSI (LoRa 1 MHz bandwidth) across a range. Two modes:
+//   live: while the transmitter is silent, in the spare ~10 ms of every command slot while tracking (~8 ms a second
+//         while searching), next to the video; a sweep longer than one go continues in the next. A transmitter close
+//         by (bench, 2026-11-27: the Air at -36 dBm) reads about -93 dBm across the band in its command slots
+//         (-113 dBm in a video slot away from its channel): in the field it is far below the noise.
+//   full: no video or sync at all, the whole time on the scan with NZ_FULL_SETTLE_US per point (as the bench scans:
+//         SPI idle while the receiver settles). The transmitter keeps sending: its channels show its signal. Ends with
+//         "N live", or NZ_FULL_HOLD_US after the last "N full".
+//   host: N  report;  N <lo_hz> <hi_hz> [<step_hz>]  set the range;  N auto  the hop band (fixed frequency: the
+//         frequency +-10 MHz) at 1 MHz steps (the default; it follows plan changes);  N full  full mode (send again
+//         to keep it);  N live  back to video;  N off  no live scanning
+//   reply: C noise on=0|1 full=0|1 auto=0|1 lo_hz= hi_hz= step_hz= n=
+//   output: N <lo_hz> <step_hz> <n> <first> <flags> <v>...  v = RSSI at lo_hz + i * step_hz for i = first.. (0.5 dB
+//           units, 9999 = not measured); the sweep has n points; flags: 1 default range, 2 full mode
+#define NZ_MAX        128u
+#define NZ_STEP_HZ    1000000u
+#define NZ_FULL_HOLD_US 20000000u
+#define NZ_SETTLE_US       50u    // beside the video: measured to read the same as the full scan's 5 ms
+#define NZ_READS           6u     // averaged (each ~32 us); a point takes ~0.4 ms in all
+#define NZ_FULL_SETTLE_US  5000u  // full scan: as the bench scans
+#define NZ_POINT_US(settle, reads) ((settle) + 190u + (reads) * 32u)
+// lo, hi, step: the host's range (man); cur_*: the sweep in progress
+static struct { bool on, man, man_used, full; uint32_t lo, hi, step, cur_lo, cur_step, cur_n, next, t_last, full_t; } nz = {.on = true};
+
+static bool nz_full_on(void) {
+    if (nz.full && time_us_32() - nz.full_t > NZ_FULL_HOLD_US) nz.full = false;
+    return nz.full;
+}
+// The range in use now: the host's (while it lies in the band in use), else the plan's. Recomputed every go, so it
+// follows a plan change.
+static void nz_range(uint32_t* lo, uint32_t* step, uint32_t* n) {
+    const bool hf = radio_is_hf();
+    const int64_t bl = hf ? VFREQ_HF_MIN_HZ : VFREQ_MIN_HZ, bh = hf ? VFREQ_HF_MAX_HZ : VFREQ_MAX_HZ;
+    int64_t l, h, st = NZ_STEP_HZ;
+    nz.man_used = nz.man && nz.lo >= bl && nz.hi <= bh;
+    if (nz.man_used) { l = nz.lo; h = nz.hi; st = nz.step; }
+    else if (g_hop.n) { l = hop_hz(g_freq_hz, &g_hop, 0); h = hop_hz(g_freq_hz, &g_hop, g_hop.n - 1u); }
+    else { l = (int64_t)g_freq_hz - 10000000; h = (int64_t)g_freq_hz + 10000000; }
+    if (l < bl) l = bl;
+    if (h > bh) h = bh;
+    if ((h - l) / st + 1 > NZ_MAX) st = ((h - l) / (NZ_MAX - 1) + 999) / 1000 * 1000;
+    *lo = (uint32_t)l; *step = (uint32_t)st; *n = (uint32_t)((h - l) / st + 1);
+}
+static void nz_print(void) {
+    uint32_t lo, step, n;
+    nz_range(&lo, &step, &n);
+    c_msg("C noise on=%d full=%d auto=%d lo_hz=%lu hi_hz=%lu step_hz=%lu n=%lu\n", nz.on, nz_full_on(), !nz.man_used,
+          (unsigned long)lo, (unsigned long)(lo + (n - 1u) * step), (unsigned long)step, (unsigned long)n);
+}
+static void nz_command(const char* s) {
+    while (*s == ' ') s++;
+    unsigned long lo = 0, hi = 0, step = NZ_STEP_HZ;
+    if (!*s) {
+    } else if (!strcmp(s, "off")) nz.on = false;
+    else if (!strcmp(s, "full")) { nz.full = true; nz.full_t = time_us_32(); }
+    else if (!strcmp(s, "live")) { nz.full = false; nz.on = true; }
+    else if (!strcmp(s, "auto")) { nz.on = true; nz.man = false; nz.next = 0; }
+    else if (sscanf(s, "%lu %lu %lu", &lo, &hi, &step) >= 2) {
+        bool hf = radio_is_hf();
+        bool ok = hi >= lo && step >= 1000 && (hf ? lo >= VFREQ_HF_MIN_HZ && hi <= VFREQ_HF_MAX_HZ
+                                                   : lo >= VFREQ_MIN_HZ && hi <= VFREQ_MAX_HZ);
+        if (!ok) {
+            c_msg("C fail noise (N <lo_hz> <hi_hz> [<step_hz>], within the band in use: %lu..%lu Hz)\n",
+                  (unsigned long)(hf ? VFREQ_HF_MIN_HZ : VFREQ_MIN_HZ), (unsigned long)(hf ? VFREQ_HF_MAX_HZ : VFREQ_MAX_HZ));
+            return;
+        }
+        nz.on = true; nz.man = true; nz.lo = lo; nz.hi = hi; nz.step = step; nz.next = 0;
+    } else { c_msg("C fail noise (N | N auto | N full | N live | N off | N <lo_hz> <hi_hz> [<step_hz>])\n"); return; }
+    nz_print();
+}
+// Measures points until `until` (each: settle, then the mean of `reads` RSSI reads), then leaves the radio in FS (the
+// caller sets its frequency again).
+static void nz_run(uint64_t until, uint32_t settle, uint32_t reads, uint32_t avoid_hz) {
+    nz.t_last = time_us_32();
+    uint32_t lo, step, n;
+    nz_range(&lo, &step, &n);
+    if (lo != nz.cur_lo || step != nz.cur_step || n != nz.cur_n) {
+        nz.cur_lo = lo; nz.cur_step = step; nz.cur_n = n; nz.next = 0;
+    }
+    if (nz.next >= n) nz.next = 0;
+    static char l[48 + 6 * NZ_MAX];
+    int k = snprintf(l, 48, "N %lu %lu %lu %lu %d", (unsigned long)lo, (unsigned long)step, (unsigned long)n,
+                     (unsigned long)nz.next, (nz.man_used ? 0 : 1) | (nz.full ? 2 : 0));
+    unsigned got = 0;
+    while (nz.next < n && time_us_64() + NZ_POINT_US(settle, reads) < until) {
+        uint32_t f = lo + nz.next * step;
+        if (avoid_hz && (f > avoid_hz ? f - avoid_hz : avoid_hz - f) < 1000000u) {  // the transmitter's own signal
+            k += snprintf(l + k, 8, " 9999");
+            nz.next++; got++;
+            continue;
+        }
+        lr20xx_system_set_fs_mode(radio);
+        radio_set_freq(lo + nz.next * step);
+        lr20xx_radio_common_set_rx_with_timeout_in_rtc_step(radio, 0);
+        busy_wait_us(settle);
+        int sum = 0, m = 0;
+        for (unsigned r = 0; r < reads; r++) {
+            int v = rssi_now2();
+            if (v != 9999 && v > -300) { sum += v; m++; }  // (below -150 dBm: a bad read)
+        }
+        k += snprintf(l + k, 8, " %d", m ? (sum - m / 2) / m : 9999);
+        nz.next++; got++;
+    }
+    lr20xx_system_set_fs_mode(radio);
+    lr20xx_radio_fifo_clear_rx(radio);
+    lr20xx_system_clear_irq_status(radio, LR20XX_SYSTEM_IRQ_ALL_MASK);
+    if (!got) return;
+    l[k++] = '\n';
+    out_append(l, (unsigned)k);
+}
+// Parity this receiver does not need: parity_skip.h. Its slots go to the noise scan (Z lines).
+static fp_t fp;
+
+// Full mode: the receiver gives up the link and scans until the host ends it; then it searches again.
+static void nz_full(void) {
+    g_locked = false;
+    c_msg("C noise full scan: no video until N live (or %u s without N full)\n", NZ_FULL_HOLD_US / 1000000u);
+    uint32_t lo, step, n;
+    nz_range(&lo, &step, &n);
+    radio_retune_span(lo + (n - 1u) * step / 2u, lo, lo + (n - 1u) * step);  // calibrated for the whole range
+    while (nz_full_on()) {
+        nz_run(time_us_64() + 40000u, NZ_FULL_SETTLE_US, 1, 0);
+        host_poll();
+        report(false);
+        flush_out();
+    }
+    hop_retune();
+    c_msg("C noise live: back to the link\n");
 }
 
 // Returns 0 if the packet passed CRC and length checks, otherwise the miss reason character.
@@ -460,6 +632,7 @@ static void run_rx(void) {
         // Acquisition: park on one channel until any valid packet arrives.
         st.acq++;
         g_locked = false;
+        g_save_profile = false;  // never save a search candidate
         if (rq.state != RQ_IDLE) {  // link lost during a change: finished if we already sit on the new frequency
             if (rq.c.flags == CMD_F_FREQ && rq.c.hz == g_freq_hz) { c_msg("C applied freq_hz=%lu pwr=%d\n", (unsigned long)g_freq_hz, g_pwr); rq.state = RQ_IDLE; }
             else if (rq.state != RQ_WAIT) { rq.state = RQ_WAIT; }
@@ -467,10 +640,11 @@ static void run_rx(void) {
         // (frequency, plan) pairs tried in turn: current, previous/pending, boot default. Parking is on the centre,
         // which is a channel of every plan.
         const hop_t fixed = {0};
-        struct { uint32_t hz; hop_t h; } scan[5] = {{g_freq_hz, g_hop}, {g_alt_hz, g_hop}, {g_freq_hz, g_alt_hop},
-                                                    {boot_hz, fixed}, {g_freq_hz, fixed}};
+        struct { uint32_t hz; hop_t h; } scan[] = {{g_freq_hz, g_hop}, {g_prof_hz, g_prof_hop},
+                                                   {g_alt_hz, g_alt_hop}, {g_alt_hz, g_hop},
+                                                   {g_freq_hz, g_alt_hop}, {boot_hz, fixed}, {g_freq_hz, fixed}};
         unsigned nscan = 1, si = 0;
-        for (unsigned i = 1; i < 5; i++) {
+        for (unsigned i = 1; i < sizeof scan / sizeof scan[0]; i++) {
             bool dup = scan[i].hz == 0 || !hop_valid(scan[i].hz, &scan[i].h);
             for (unsigned j = 0; j < nscan; j++) dup |= scan[j].hz == scan[i].hz && hop_same(&scan[j].h, &scan[i].h);
             if (!dup) scan[nscan++] = scan[i];
@@ -512,6 +686,20 @@ static void run_rx(void) {
             }
             flush_out();
             report(false);
+            if (nz_full_on()) {
+                nz_full();
+                recover();
+                radio_set_freq(g_freq_hz);
+                dwell_t0 = time_us_32();
+                armed = false;
+                continue;
+            }
+            if (nz.on && time_us_32() - nz.t_last >= 1000000u) {
+                nz_run(time_us_64() + 8000u, NZ_SETTLE_US, NZ_READS, 0);
+                radio_set_freq(g_freq_hz);
+                armed = false;
+                continue;
+            }
             if (!radio_hal_irq_pin()) continue;
             uint64_t now = time_us_64();
             uint32_t irq = radio_hal_read_clear_irq_fast();
@@ -545,8 +733,11 @@ static void run_rx(void) {
         static uint8_t pend_p[PAYLOAD_LEN];
         // Hopping only: link check over windows of 128 slots.
         unsigned hw_n = 0, hw_ok_c = 0, hw_ok_o = 0;
+        unsigned skip = 0;  // parity slots still to skip (fp_packet)
+        fp = (fp_t){0};
         bool hop_lost = false;
         while (misses < LOST_MISSES) {
+            if (nz_full_on()) break;  // the full noise scan takes over (acquisition runs it)
             if (g_hop_adopted) {  // plan taken from an announcement (radio recalibrated): retune before the next window
                 g_hop_adopted = false;
                 rx_armed = false; last_hz = 0;
@@ -556,6 +747,7 @@ static void run_rx(void) {
                 if (hw_ok_o == 0 && hw_ok_c >= 2) {
                     // only centre-channel slots got through: the TX is on a fixed frequency (e.g. it rebooted)
                     hop_t f = {0};
+                    g_save_profile = false;
                     g_alt_hop = g_hop;
                     hop_set(&f);
                     hop_retune();
@@ -636,11 +828,35 @@ static void run_rx(void) {
                     lr20xx_radio_fifo_clear_rx(radio);
                     lr20xx_system_clear_irq_status(radio, LR20XX_SYSTEM_IRQ_ALL_MASK);
                     radio_set_payload_len(PAYLOAD_LEN);
+                    // the rest of the silent slot, up to 1 ms before the next window opens
+                    if (nz.on) { nz_run(end + SLOT_US - AIR_US - RX_PRE_US - 1000u, NZ_SETTLE_US, NZ_READS, 0); last_hz = 0; }
                     flush_out();
                 }
                 next++;
                 continue;
             }
+            if (skip && rq.state == RQ_IDLE && nz.on) {  // parity not needed: the slot goes to the noise scan
+                skip--;
+                lr20xx_system_set_fs_mode(radio);
+                rx_armed = false;
+                if (pend_kind) {
+                    if (pend_kind == 'P') queue_packet(pend_seq, pend_mode, pend_dt, pend_pre, pend_p);
+                    else if (pend_kind == 'E') queue_packet_kind('E', pend_seq, pend_mode, pend_dt, pend_pre, pend_p);
+                    else queue_miss(pend_seq, pend_kind, pend_pre);
+                    pend_kind = 0;
+                }
+                queue_skip(next);
+                flush_out();
+                report(true);
+                host_poll();
+                nz_run(end + SLOT_US - AIR_US - RX_PRE_US - 1000u, NZ_SETTLE_US, NZ_READS, chan_hz(next));
+                last_hz = 0;
+                st.skip++;
+                flush_out();
+                next++;
+                continue;
+            }
+            skip = 0;
             if (!rx_armed) {
                 uint64_t open = end - AIR_US - RX_PRE_US;
                 uint64_t now = time_us_64();
@@ -702,6 +918,11 @@ static void run_rx(void) {
                         base_end = t_irq;
                         st.ok++;
                         if (p[2] == 0xFF && p[3] == 0xFF && p[4] == 0xFE) rx_handle_ack(p);
+                        else {
+                            bool bad = false;
+                            skip = fp_packet(&fp, p + 2, next, &bad);
+                            if (bad) st.skip_bad++;
+                        }
                     } else {
                         st.wrong++;
                         reason = 'W';
@@ -728,6 +949,11 @@ static void run_rx(void) {
                 misses = 0;
                 pend_kind = 'P';
                 memcpy(pend_p, p, PAYLOAD_LEN);
+                if (g_save_profile && !(p[2] == 0xFF && p[3] == 0xFF && p[4] == 0xFE)) {
+                    g_save_profile = false;
+                    if (prof_store(g_freq_hz, &g_hop, g_pwr, g_link)) prof_print("saved");
+                    rx_armed = false;  // the flash write can run past the next slot
+                }
             } else if (reason == 'E') {  // failed CRC: forward the bytes (the slot still counts as a miss here)
                 st.miss++; misses++;
                 pend_kind = 'E';
@@ -757,7 +983,7 @@ static void boot_poll(void) {
         else n = 0;
     }
 #ifdef PIN_LED
-    gpio_put(PIN_LED, (time_us_32() / 100000u) & 1u);
+    gpio_put(PIN_LED, ((time_us_32() / 100000u) & 1u) == PIN_LED_ON);
 #endif
 }
 
@@ -765,7 +991,7 @@ static void boot_poll(void) {
 void rx_main(void) {
     radio_start(NULL, boot_poll);
 #ifdef PIN_LED
-    gpio_put(PIN_LED, 1);  // LED on = radio running (fast blink while it does not start)
+    gpio_put(PIN_LED, PIN_LED_ON);  // LED on = radio running (fast blink while it does not start)
 #endif
     prof_load();  // the paired profile, if one was saved (else the build's default frequency)
     // A 2.4 GHz profile needs the HF path: radio.c switches band in a retune, setting the frequency alone does not.

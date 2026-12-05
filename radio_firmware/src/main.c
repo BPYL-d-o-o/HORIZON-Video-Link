@@ -13,7 +13,7 @@ int main(void) {
 #ifdef PIN_LED
     gpio_init(PIN_LED);  // the status LED: off until the role turns it on
     gpio_set_dir(PIN_LED, GPIO_OUT);
-    gpio_put(PIN_LED, 0);
+    gpio_put(PIN_LED, !PIN_LED_ON);
 #endif
     pico_get_unique_board_id_string(g_id, sizeof g_id);
     sleep_ms(1500);

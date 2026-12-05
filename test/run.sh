@@ -6,7 +6,8 @@
 #   air          transmitter host tests, the Air scripts parse, its radio firmware builds; device: identity,
 #                self-check, SPI link test (test/device.py)
 #   pi-hat       hz_vtx compiles for the Pi (main.c), the HAT transmitter firmware builds; device: identity, radio, link settings
-#   ground-unit  the receiver firmware builds; device: identity, radio, link settings, status
+#   ground-unit  the receiver's parity-skip choice (host test), the receiver firmware builds; device: identity, radio,
+#                link settings, status
 #   hat-rx       the same for the Horizon HAT as receiver
 #   pair         factory test: an Air and a Ground (both checks, same link settings, 10 s of radio link)
 #   app          desktop_receiver unit tests; with --capture (a receiver capture, packets.rxlog) test/block_fec.sh
@@ -74,6 +75,9 @@ firmware() {  # the radio firmware targets build (incremental: HZ_FW_BUILD, else
          b=\${HZ_FW_BUILD:-\$HOME/hz-build/test/fw-\$(pwd | md5sum | cut -c1-8)}
          cmake -S radio_firmware -B \$b -DCMAKE_BUILD_TYPE=Release >/dev/null; cmake --build \$b -j\$(nproc) --target $*"
 }
+parity_skip() {  # the receiver's choice of parity slots to skip (radio_firmware/src/parity_skip.h), on this host
+    lin "cc -O2 -Wall -Wextra -I radio_firmware/src radio_firmware/test/parity_skip.c -o /tmp/hz_parity_skip && /tmp/hz_parity_skip"
+}
 app() {  # Horizon Receiver is a Windows app
     [ -n "${WINDIR:-}" ] || { echo "SKIP the desktop app builds on Windows (CI: the windows job)"; return 3; }
     (cd desktop_receiver && cargo test --lib -q)
@@ -93,12 +97,12 @@ echo "EVENT testing $what at $(git rev-parse --short=8 HEAD)$(git diff HEAD --qu
 case $what in
     air) step luckfox_host luckfox_host; step air_scripts air_scripts; step firmware firmware air_radio ;;
     pi-hat) step pi_host pi_host; step firmware firmware hat_tx ;;
-    ground-unit) step firmware firmware ground_unit ;;
-    hat-rx) step firmware firmware hat_rx ;;
+    ground-unit) step parity_skip parity_skip; step firmware firmware ground_unit ;;
+    hat-rx) step parity_skip parity_skip; step firmware firmware hat_rx ;;
     app) step app app; step block_fec block_fec ;;
     site) step site site ;;
     all) step luckfox_host luckfox_host; step air_scripts air_scripts; step pi_host pi_host; step app app
-         step site site; step block_fec block_fec
+         step site site; step block_fec block_fec; step parity_skip parity_skip
          step firmware firmware air_radio hat_tx ground_unit hat_rx ;;
 esac
 case $what in air|pi-hat|ground-unit|hat-rx|pair) step device device ;; esac

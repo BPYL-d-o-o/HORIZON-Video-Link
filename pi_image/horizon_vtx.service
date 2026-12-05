@@ -10,6 +10,7 @@ RuntimeDirectoryMode=0775
 Environment=HORIZON_VTX_CTL=/run/horizon_vtx/ctl
 # extra hz_vtx options, e.g. HORIZON_VTX_ARGS="--tx-power -19" (/opt/horizon/hz_vtx --help)
 EnvironmentFile=-/etc/default/horizon_vtx
+Environment=HORIZON_PREFER_RADIO_PROFILE=1
 ExecStart=/opt/horizon/hz_vtx $HORIZON_VTX_ARGS
 Restart=always
 RestartSec=3

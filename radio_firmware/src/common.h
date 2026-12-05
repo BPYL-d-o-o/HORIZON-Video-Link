@@ -61,6 +61,7 @@
 #ifndef HZ_FW_GIT
 #define HZ_FW_GIT "unknown"
 #endif
+extern const char g_fw_git[];  // HZ_FW_GIT, which only common.c is compiled with (CMakeLists.txt)
 #define HZ_OTA_FORMAT 5u  // see format/README.md
 #define HZ_ID_VERSION 2u
 
@@ -94,6 +95,7 @@ static inline int64_t hop_hz(uint32_t centre, const hop_t* h, unsigned k) {
 #define CMD_F_FREQ   1u
 #define CMD_F_PWR    2u
 #define CMD_F_HOP    4u          // frequency-hopping plan (hz = centre); n = 0 means fixed frequency
+#define PLAN_SAVED_BYTE 19u      // id 0 announcement: 1 when the advertised plan and power are saved
 #define CMD_F_CALL   8u          // one 7-byte part of the callsign blob
 #define PLAN_ANN_SLOTS 144u      // hopping TX: plan announcement on the centre channel (takes a video slot)
 #define VFREQ_MIN_HZ 150000000u  // LR2021 sub-GHz (LF) path

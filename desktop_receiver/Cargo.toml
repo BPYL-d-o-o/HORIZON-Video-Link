@@ -26,6 +26,10 @@ path = "test/hold_check.rs"
 name = "grey_stats"
 path = "test/grey_stats.rs"
 
+[[bin]]
+name = "link_stats"
+path = "test/link_stats.rs"
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

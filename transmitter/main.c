@@ -14,6 +14,7 @@
 #include <poll.h>
 #include <sys/stat.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -356,11 +357,15 @@ int main(int argc, char **argv) {
         if (slot_known) break;
         hz_sleep(0.05);
     }
+    bool use_saved_radio = false;
     {
         hz_who_t w;
         FILE *idf = fopen(HZ_ID_FILE ".tmp", "w");
         if (idf) fprintf(idf, "hz_vtx_git=%s\n", HZ_GIT);
         if (hz_link_whoami(&link, &w, 1.0) == 0) {
+            use_saved_radio = w.saved_profile && getenv("HORIZON_PREFER_RADIO_PROFILE")
+                              && !getenv("HORIZON_OVERRIDE_RADIO_PROFILE");
+            if (use_saved_radio) printf("hz: using the radio's saved frequency, hopping and power\n");
             char uid[17];
             for (unsigned i = 0; i < 8; i++) snprintf(uid + 2 * i, 3, "%02X", w.uid[i]);
             printf("hz: RP2350 board=%s (%u) fw=%s git=%08x%s format=%u uid=%s\n", hz_board_name(w.board), w.board,
@@ -393,12 +398,12 @@ int main(int argc, char **argv) {
         if (hz_link_set_call(&link, cb, cn) == 0) printf("hz: callsign \"%s\" (%u bytes on air) given to the RP2350\n", o.callsign, cn);
         else printf("hz: WARNING callsign not handed to the RP2350\n");
     }
-    if (o.freq_hz) {  /* the paired plan (horizon_vtx.conf): the RP2350 announces it and switches with the receivers */
+    if (o.freq_hz && !use_saved_radio) {  /* the paired plan (horizon_vtx.conf): the RP2350 announces it and switches with the receivers */
         if (hz_link_set_plan(&link, o.freq_hz, o.hop_n, o.hop_step_hz / 1000, 5.0) == 0)
             printf("hz: plan freq_hz=%u hop=%u,%u in use\n", o.freq_hz, o.hop_n, o.hop_step_hz);
         else printf("hz: WARNING plan freq_hz=%u not confirmed by the RP2350 (firmware without plan records?)\n", o.freq_hz);
     }
-    if (o.tx_power != HZ_NO_PWR) {
+    if (o.tx_power != HZ_NO_PWR && !use_saved_radio) {
         if (hz_link_set_power(&link, o.tx_power) == 0) printf("hz: TX power set to %d (%.1f dBm)\n", o.tx_power, o.tx_power / 2.0);
         else printf("hz: WARNING TX power %d not confirmed by the RP2350 (firmware without TX-side power?)\n", o.tx_power);
     }

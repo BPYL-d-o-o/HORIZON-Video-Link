@@ -775,6 +775,8 @@ pub enum Line {
         air: Option<AirStatus>,
         foreign: Option<u16>,
     },
+    /// a slot the receiver did not listen to on purpose (parity it did not need: the slot went to the noise scan)
+    Skip,
     /// a slot without a packet; noise = channel RSSI measured in it (dBm)
     Miss {
         noise: Option<f32>,
@@ -795,6 +797,16 @@ pub enum Line {
     Ident(String),
     /// "S": the receiver's status counters (the raw text after "S ")
     Status(String),
+    /// "N": part of a noise scan, channel RSSI (dBm) at lo_hz + i * step_hz for i = first.. of n points; flags: 1 the
+    /// receiver's default range (its hop band, or its frequency +-10 MHz), 2 full-time scan (no video)
+    Noise {
+        lo_hz: u64,
+        step_hz: u64,
+        n: usize,
+        first: usize,
+        flags: u32,
+        dbm: Vec<Option<f32>>,
+    },
     Other,
 }
 
@@ -880,6 +892,9 @@ pub fn line(text: &str, stream: &mut Stream, sink: &mut dyn StreamSink, idents: 
             foreign: None,
         };
     }
+    if c == b'Z' {
+        return Line::Skip;
+    }
     if c == b'M' {
         // "M seq ch reason noise_half_dbm"
         let p: Vec<&str> = text.split(' ').collect();
@@ -940,6 +955,30 @@ pub fn line(text: &str, stream: &mut Stream, sink: &mut dyn StreamSink, idents: 
     }
     if c == b'S' {
         return Line::Status(text[2..].to_string());
+    }
+    if c == b'N' {
+        // "N lo_hz step_hz n first flags v..." (v: 0.5 dB units, 9999 = not measured)
+        let p: Vec<&str> = text.split(' ').collect();
+        let num = |i: usize| p.get(i).and_then(|v| v.parse::<u64>().ok());
+        if let (Some(lo_hz), Some(step_hz), Some(n), Some(first), Some(flags)) =
+            (num(1), num(2), num(3), num(4), num(5))
+        {
+            let dbm: Vec<Option<f32>> = p[6..]
+                .iter()
+                .map(|v| v.parse::<f32>().ok().filter(|v| *v != 9999.0).map(|v| v / 2.0))
+                .collect();
+            if n > 0 && n <= 4096 && first as usize + dbm.len() <= n as usize {
+                return Line::Noise {
+                    lo_hz,
+                    step_hz,
+                    n: n as usize,
+                    first: first as usize,
+                    flags: flags as u32,
+                    dbm,
+                };
+            }
+        }
+        return Line::Other;
     }
     Line::Other
 }

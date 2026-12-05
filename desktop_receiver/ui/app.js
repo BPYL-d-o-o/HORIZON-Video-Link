@@ -7,7 +7,7 @@ const $ = (id) => document.getElementById(id);
 const C = { accent: '#8fc6e5', grid: '#2a3f4d', axis: '#7f95a2', ink: '#f7f9f8', warn: '#f2b84b', bad: '#ff8a7e', sel: 'rgba(143,198,229,0.12)', probBand: 'rgba(242,184,75,0.10)' };
 const MONO = '11px "Cascadia Mono", Consolas, monospace';
 // not offered as graphs: the delay to the screen means nothing to a pilot, and the link latency needs a stamped stream
-const HIDDEN = new Set(['display_ms', 'latency_ms']);
+const HIDDEN = new Set(['display_ms', 'latency_ms']); // columns of recordings made before they were removed
 const DEFAULTS = {
   live: ['rssi_dbm', 'snr_db', 'lq_pct', 'fps', 'video_kbps', 'blocks_lost_ps'],
   flight: ['rssi_dbm', 'snr_db', 'lq_pct', 'blocks_lost_ps', 'fps', 'video_kbps'],
@@ -110,7 +110,13 @@ function show() {
   let p = location.hash.slice(1) || 'live';
   if (!pages.includes(p) || (p === 'flight' && !flight)) p = 'live';
   for (const q of pages) $('page-' + q).hidden = q !== p;
-  document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('on', a.dataset.page === p));
+  document.querySelectorAll('nav a').forEach((a) => {
+    const active = a.dataset.page === p;
+    a.classList.toggle('on', active);
+    if (active) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
+  if (!$('graphs-pop').hidden && graphsFor !== p) closeGraphs(false);
   if (p === 'recordings') loadSessions();
   if (p === 'link') fillLinkForm();
   redraw();
@@ -118,19 +124,30 @@ function show() {
 window.addEventListener('hashchange', show);
 window.addEventListener('resize', () => redraw());
 function current() { return pages.find((q) => !$('page-' + q).hidden); }
-function redraw() { const p = current(); if (p === 'live') drawLive(); if (p === 'flight') drawFlight(); if (p === 'budget') drawBudget(); }
+function redraw() { const p = current(); if (p === 'live') drawLive(); if (p === 'link') drawNoise(); if (p === 'flight') drawFlight(); if (p === 'budget') drawBudget(); }
 
 // ---- the graph checklist: which statistics are graphed, per page
-let graphsFor = null;
+let graphsFor = null, graphsTrigger = null;
 document.querySelectorAll('[data-graphs]').forEach((b) => b.addEventListener('click', () => {
-  if (!$('graphs-pop').hidden && graphsFor === b.dataset.graphs) $('graphs-pop').hidden = true;
-  else openGraphs(b.dataset.graphs);
+  if (!$('graphs-pop').hidden && graphsTrigger === b) closeGraphs();
+  else {
+    closeGraphs(false);
+    graphsTrigger = b;
+    b.setAttribute('aria-expanded', 'true');
+    openGraphs(b.dataset.graphs);
+  }
 }));
-$('graphs-close').addEventListener('click', () => { $('graphs-pop').hidden = true; });
+function closeGraphs(restoreFocus = true) {
+  $('graphs-pop').hidden = true;
+  graphsTrigger?.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) graphsTrigger?.focus();
+  graphsTrigger = null;
+}
+$('graphs-close').addEventListener('click', () => closeGraphs());
 // the viewer's keys also work here (outside text fields): S / Esc close the panel, R records
 document.addEventListener('keydown', (e) => {
   const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName);
-  if (e.key === 'Escape') { if (!$('graphs-pop').hidden) $('graphs-pop').hidden = true; else invoke('close_settings'); return; }
+  if (e.key === 'Escape') { if (!$('graphs-pop').hidden) closeGraphs(); else invoke('close_settings'); return; }
   if (typing || e.ctrlKey || e.altKey || e.metaKey) return;
   if (e.key === 's' || e.key === 'S') invoke('close_settings');
   else if (e.key === 'r' || e.key === 'R') invoke('record');
@@ -153,6 +170,7 @@ function openGraphs(page) {
     list.appendChild(l);
   }
   $('graphs-pop').hidden = false;
+  (list.querySelector('input') || $('graphs-close')).focus();
 }
 
 // ---- Live
@@ -190,7 +208,7 @@ function drawLive() {
     ['SNR', linked ? fmtNum(v('snr_db'), 1) + ' dB' : '–'],
     ['LINK', lq == null ? '–' : fmtNum(lq) + ' %', lq == null ? '' : lq >= 95 ? 'ok' : lq >= 70 ? 'warn' : 'bad'],
     ['PICTURES/S', fmtNum(v('fps'))],
-    ['FIXED/LOST', s ? `${tot('repaired')} · ${tot('blocks_lost')}` : '–'],
+    ['FIXED/LOST', s ? `${tot('repaired') + tot('fec_rebuilt')} · ${tot('blocks_lost')}` : '–'],
   ];
   // since the app started, one line under the tiles (repaired and lost are in a tile, pictures in the charts)
   const COUNTERS = [['pkts', 'packets'], ['misses', 'missed'], ['held', 'held pictures'],
@@ -247,7 +265,7 @@ function bandToPlan(lo, hi, n) {
   if (!(n >= 2 && n <= 128)) throw '2 to 128 channels';
   const f0 = lo + SIGNAL_MHZ / 2, f1 = hi - SIGNAL_MHZ / 2;
   if (!(f1 > f0)) throw `the band must be wider than the ${SIGNAL_MHZ} MHz signal`;
-  const stepKhz = Math.floor((f1 - f0) * 1000 / (n - 1));
+  const stepKhz = Math.floor((f1 - f0) * 1000 / (n - 1) + 1e-8);
   if (stepKhz < 1) throw 'too many channels for this band';
   const span = (n - 1) * stepKhz / 1000;
   const first = f0 + ((f1 - f0) - span) / 2;
@@ -262,7 +280,7 @@ const num = (id) => parseFloat($(id).value.replace(',', '.').replace('−', '-')
 function showHopPlan() {
   const on = $('f-hop').checked;
   $('f-hop-box').hidden = !on; $('f-freq-l').hidden = on;
-  if (!on) { $('lk-msg').textContent = ''; return; }
+  if (!on) return;
   const el = $('f-hop-plan');
   try {
     const n = parseInt($('f-hopn').value, 10);  // one packet per channel
@@ -284,9 +302,19 @@ function showHopPlan() {
   }
   showHopPlan();
 }));
-let linkFormFilled = false;
+let linkFormFilled = false, applyingLink = false, lastLockedPlan = null;
+function savedPlan(line) {
+  const values = Object.fromEntries((line || '').split(/\s+/).filter((x) => x.includes('=')).map((x) => x.split('=')));
+  if (values.saved !== '1' || (values.persistent !== '1' && !line.startsWith('K saved '))) return null;
+  const [n, step] = (values.hop || '0,0').split(',').map(Number);
+  const c = { freq_hz: Number(values.freq_hz), pwr_dbm: Number(values.pwr) / 2, hop: n ? [n, step] : null };
+  return c.freq_hz && Number.isFinite(c.pwr_dbm) ? c : null;
+}
+function confirmedPlan(ground) {
+  return savedPlan(ground.profile) || (ground.cfg?.locked ? ground.cfg : lastLockedPlan);
+}
 function fillLinkForm(force) {
-  const c = st && st.ground.cfg;
+  const c = st && confirmedPlan(st.ground);
   if (!c || (linkFormFilled && !force)) return;
   linkFormFilled = true;
   $('f-pwr').value = String(c.pwr_dbm);
@@ -299,25 +327,24 @@ function fillLinkForm(force) {
   } else $('f-freq').value = (c.freq_hz / 1e6).toFixed(3);
   showHopPlan();
 }
-/** The Ground's "K profile freq_hz=… hop=n,step pwr=<half dBm> saved=1" in words. */
-function savedPairing(line) {
-  if (!line) return '';
-  const kv = Object.fromEntries(line.split(/\s+/).filter((x) => x.includes('=')).map((x) => x.split('=')));
-  if (kv.saved === '0') return 'Nothing saved on the Ground yet: Pair both boards on the setup site.';
-  const parts = [];
-  if (kv.freq_hz) parts.push((kv.freq_hz / 1e6).toFixed(3) + ' MHz');
-  if (kv.pwr != null) parts.push(fmtNum(kv.pwr / 2, kv.pwr % 2 ? 1 : 0) + ' dBm');
-  const hop = (kv.hop || '0').split(',');
-  parts.push(+hop[0] > 0 ? `hopping over ${hop[0]} channels` : 'no hopping');
-  return 'Saved by pairing (used after a restart): ' + parts.join(' · ');
-}
 function drawLink() {
-  const gr = st.ground, c = gr.cfg;
-  const lq = st.sample && FIDX.lq_pct != null ? st.sample.values[FIDX.lq_pct] : null;
+  const gr = st.ground, scan = gr.cfg, saved = savedPlan(gr.profile);
+  if (!gr.port || !scan) lastLockedPlan = null;
+  else if (scan.locked) lastLockedPlan = scan;
+  const c = confirmedPlan(gr);
+  const canEdit = !!gr.port && !!scan && !gr.error;
+  const linked = !!scan?.locked;
+  $('lk-apply').disabled = applyingLink || !canEdit;
+  $('lk-apply').textContent = linked ? 'Save to both radios' : 'Save to Ground';
+  $('lk-edit-help').textContent = !canEdit ? 'Connect the Ground to change the radio settings.'
+    : linked ? 'Saves frequency, hopping and power on both radios.'
+    : 'Set the Ground to match the Air unit. The Air unit keeps its settings.';
+  $('lk-search').hidden = !scan || linked;
+  if (scan && !linked) $('lk-search').textContent = 'Searching on ' + (scan.freq_hz / 1e6).toFixed(3) + ' MHz';
   let dot = 'bad', title = gr.error || 'No receiver';
   if (gr.port && !gr.error) {
-    if (lq > 0) { dot = 'ok'; title = 'Receiving the Air unit'; }
-    else if (c && !c.locked) { dot = 'warn'; title = 'Searching for the Air unit'; }
+    if (linked) { dot = 'ok'; title = 'Receiving the Air unit'; }
+    else if (scan) { dot = 'warn'; title = 'Searching for the Air unit'; }
     else { dot = 'warn'; title = 'Receiver ready, nothing heard from the Air unit'; }
   }
   $('lk-dot').className = 'dot ' + dot; $('lk-title').textContent = title;
@@ -328,7 +355,9 @@ function drawLink() {
   $('lk-freq-k').textContent = c && c.hop ? 'CENTRE CHANNEL' : 'FREQUENCY';
   fillLinkForm();
   $('lk-port').textContent = gr.port || '–';
-  $('lk-profile').textContent = savedPairing(gr.profile);
+  $('lk-profile').textContent = saved
+    ? 'Saved on Ground: ' + (saved.freq_hz / 1e6).toFixed(3) + ' MHz · ' + (saved.hop ? saved.hop[0] + ' hopping channels' : 'fixed frequency')
+    : c && !linked ? 'Showing the last confirmed settings.' : '';
   $('lk-problems').innerHTML = '';
   for (const t of gr.problems || []) { const d = document.createElement('div'); d.className = 'problem-row'; d.textContent = t; $('lk-problems').appendChild(d); }
   if ((gr.problems || []).length) { $('lk-dot').className = 'dot bad'; }
@@ -337,27 +366,203 @@ function drawLink() {
     $('cs-when').textContent = `heard ${clock(gr.ident[0], true)}` + (gr.ident[1] === 'N0CALL' ? ' · debugging default' : '');
     $('cs-when').className = 'small ' + (gr.ident[1] === 'N0CALL' ? 'warn-t' : 'muted');
   } else { $('cs-heard').textContent = 'not heard yet'; $('cs-when').textContent = ''; }
+  if (current() === 'link') drawNoise();
 }
 function msg(el, text, ok) { el.textContent = text; el.className = 'small ' + (ok ? 'msg-ok' : 'msg-bad'); }
+function samePlan(c, plan) {
+  return c?.freq_hz === plan.centreHz && (c.hop?.[0] ?? 0) === plan.n && (c.hop?.[1] ?? 0) === plan.spacingHz;
+}
+async function waitForLink(test, failure) {
+  const deadline = performance.now() + 15000;
+  while (!test(st.ground)) {
+    if (!st.ground.port || performance.now() > deadline) throw failure;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+}
 $('lk-apply').addEventListener('click', async () => {
-  const m = $('lk-msg'), pwr = num('f-pwr');
+  const m = $('lk-msg'), linked = st?.ground.cfg?.locked;
+  if (applyingLink || !st?.ground.port) return;
+  applyingLink = true;
+  drawLink();
   try {
-    if ($('f-hop').checked) {
-      const n = parseInt($('f-hopn').value, 10);
-      if (!(d >= 1 && d <= 255)) throw 'slots per channel: 1 to 255';
-      const p = bandToPlan(num('f-lo'), num('f-hi'), n);
-      await invoke('set_hopping', { centreHz: p.centreHz, n, spacingHz: p.stepHz });
-    } else {
-      const freq = num('f-freq');
-      if (!isFinite(freq)) throw 'enter the frequency in MHz';
-      const hz = Math.round(freq * 1e6);
-      await invoke('set_hopping', { centreHz: hz, n: 0, spacingHz: 0 });
-      await invoke('set_frequency', { hz });
+    const n = $('f-hop').checked ? Number($('f-hopn').value) : 0;
+    const plan = $('f-hop').checked
+      ? bandToPlan(num('f-lo'), num('f-hi'), n)
+      : { centreHz: Math.round(num('f-freq') * 1e6), stepHz: 0 };
+    const settings = { centreHz: plan.centreHz, n, spacingHz: plan.stepHz };
+    const hf = settings.centreHz >= 2.4e9;
+    const dbm = hf ? -9.5 : Math.round(num('f-pwr') * 2) / 2;
+    if (!Number.isInteger(n) || !Number.isSafeInteger(settings.centreHz)) throw 'Enter a valid frequency and channel count.';
+    if (!(dbm >= -9.5 && dbm <= 22)) throw 'Enter a power between −9.5 and 22 dBm.';
+    if (linked && !st.ground.profile?.includes('persistent=1')) {
+      throw 'Update the Ground and Air firmware to save settings over the air.';
     }
-    if (isFinite(pwr)) await invoke('set_power', { dbm: pwr });
-    msg(m, 'Sent. The Air unit follows within a second; the values above confirm it.', true);
+    msg(m, 'Saving radio settings…', true);
+    if (!linked) {
+      await invoke('save_ground_plan', { ...settings, dbm });
+      await waitForLink((g) => {
+        const saved = savedPlan(g.profile);
+        return samePlan(saved, settings) && saved.pwr_dbm === dbm;
+      }, 'The Ground did not confirm the save. Check the settings or update its firmware.');
+      msg(m, 'Saved on the Ground.', true);
+    } else {
+      if (!samePlan(st.ground.cfg, settings)) {
+        await invoke('set_hopping', settings);
+        await waitForLink((g) => g.cfg?.locked && samePlan(g.cfg, settings), 'The requested plan was not confirmed. Check the link before retrying.');
+      } else if (!samePlan(savedPlan(st.ground.profile), settings)) {
+        // An unchanged plan may still need its first flash save.
+        await invoke('set_hopping', settings);
+      }
+      if (!hf && st.ground.cfg.pwr_dbm !== dbm) {
+        await waitForLink((g) => samePlan(savedPlan(g.profile), settings), 'The plan was not confirmed as saved. Update both radios before retrying.');
+        await invoke('set_power', { dbm });
+      }
+      await waitForLink((g) => {
+        const saved = savedPlan(g.profile);
+        return samePlan(saved, settings) && (hf || saved.pwr_dbm === dbm);
+      }, 'The radios did not confirm the save. Check the link and firmware versions.');
+      msg(m, 'Radio settings saved.', true);
+    }
+    fillLinkForm(true);
   } catch (e) { msg(m, String(e), false); }
+  finally { applyingLink = false; drawLink(); }
 });
+
+// ---- Noise: the Ground's scan (lib.rs Noise) over frequency, with the link's channels and the noise target marked
+// The target is what a quiet site reads on this receiver (as the bench scans): -110 dBm sub-GHz, -107 dBm at 2.4 GHz.
+// Noise above it raises the receiver's noise floor dB for dB, and so its sensitivity: each 6 dB halves the
+// line-of-sight range (free space, 20 dB per decade of distance).
+const NZ_AXIS = { lo: -115, hi: -90, ticks: [-115, -110, -105, -100, -95, -90] };
+const noiseTarget = (hz) => (hz >= 1.5e9 ? -107 : -110);
+let nzHover = null;
+function noiseChannels(c) {
+  if (!c) return [];
+  if (!c.hop) return [c.freq_hz / 1e6];
+  const b = planToBand(c.freq_hz, c.hop[0], c.hop[1]);
+  return Array.from({ length: c.hop[0] }, (_, k) => b.first + k * c.hop[1] / 1e6);
+}
+const median = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length; return m ? (m % 2 ? s[m >> 1] : (s[m / 2 - 1] + s[m / 2]) / 2) : null; };
+/** The noise on the link's channels (median over them; the whole scan when they are outside it) and what it costs. */
+function noiseEstimate(nz, c) {
+  if (!nz || !nz.dbm.length) return null;
+  const lo = nz.lo_hz / 1e6, step = nz.step_hz / 1e6, n = nz.dbm.length;
+  const at = [];
+  for (const f of noiseChannels(c)) {
+    const i = Math.round((f - lo) / step);
+    if (i >= 0 && i < n && Math.abs(lo + i * step - f) <= step / 2 + 1e-6 && nz.dbm[i] != null) at.push([f, nz.dbm[i]]);
+  }
+  const onLink = at.length > 0;
+  const vals = onLink ? at.map((x) => x[1]) : nz.dbm.filter((v) => v != null);
+  if (!vals.length) return null;
+  const dbm = median(vals), target = noiseTarget(nz.lo_hz), rise = Math.max(0, dbm - target);
+  const worst = at.length > 1 ? at.reduce((a, b) => (b[1] > a[1] ? b : a)) : null;
+  return { dbm, target, rise, onLink, count: vals.length, worst, factor: Math.pow(10, -rise / 20) };
+}
+/** The measured noise rise for the Link budget page (budget.js "Use current link"); null without a scan. */
+function noiseRiseNow() { const e = noiseEstimate(st && st.ground.noise, st && confirmedPlan(st.ground)); return e ? +e.rise.toFixed(1) : null; }
+function noiseX(cv, nz) {
+  const W = cv.getBoundingClientRect().width, L = 44, R = W - 10;
+  const lo = nz.lo_hz / 1e6, span = Math.max((nz.dbm.length - 1) * nz.step_hz / 1e6, 1e-3);
+  const x = (f) => L + (f - lo) / span * (R - L); x.inv = (px) => lo + (px - L) / (R - L) * span;
+  return x;
+}
+function drawNoiseEstimate(nz, c) {
+  const el = $('nz-est'), e = noiseEstimate(nz, c);
+  if (!e) { el.textContent = ''; return; }
+  const where = e.onLink ? (c && c.hop ? `the link's ${e.count} channels (median)` : "the link's channel") : 'the scanned range (median; the link is outside it)';
+  if (nz.full && e.onLink && e.dbm > -80) {
+    el.textContent = `The link's channel reads ${fmtNum(e.dbm, 1)} dBm: the Air unit's own signal (it keeps sending during the full-time scan). ` +
+      'Switch the Air unit off for a noise reading there, or use the scan beside the video.';
+    return;
+  }
+  let html = `Noise on ${where}: <b>${fmtNum(e.dbm, 1)} dBm</b>, `;
+  if (e.rise < 0.5) html += `<span class="msg-ok">at or below the ${e.target} dBm target</span>: no range lost to noise.`;
+  else {
+    html += `<span class="${e.rise >= 6 ? 'msg-bad' : 'warn-t'}">${fmtNum(e.rise, 1)} dB above the ${e.target} dBm target</span>: ` +
+      `about <b>${Math.round(e.factor * 100)} %</b> of the line-of-sight range of a quiet site.`;
+    try {
+      const p = { ...LB.DEFAULTS, ...(typeof lbP === 'object' && lbP ? lbP : {}) };
+      const d = (rise) => LB.calculate({ ...p, noise_rise: rise }).scenarios[0].d;
+      html += ` With the Link budget page's settings: ${LB.dist(d(0))} → <b>${LB.dist(d(e.rise))}</b> in clear line of sight.`;
+    } catch (_) { /* no link budget */ }
+  }
+  if (e.worst && e.worst[1] - e.target >= 6) html += ` Noisiest channel: ${e.worst[0].toFixed(3)} MHz at ${fmtNum(e.worst[1], 1)} dBm.`;
+  el.innerHTML = html;
+}
+function drawNoise() {
+  const nz = st && st.ground.noise, c = st && confirmedPlan(st.ground);
+  const age = nz ? Date.now() / 1000 - nz.updated : 0, fresh = age < 5;
+  const n = nz ? nz.dbm.length : 0;
+  const lo = nz ? nz.lo_hz / 1e6 : 0, step = nz ? nz.step_hz / 1e6 : 1, hi = lo + (n - 1) * step;
+  $('nz-state').textContent = !st || !st.ground.port ? ''
+    : !nz ? 'No noise scan from this Ground yet (firmware from before the scan: update it on the setup site).'
+    : `${lo.toFixed(1)}–${hi.toFixed(1)} MHz, ${n} points ${fmtNum(step * 1000)} kHz apart · ` +
+      (nz.auto ? (c && c.hop ? 'default: the hopping band' : 'default: the frequency ±10 MHz') : 'range set here') +
+      (nz.full ? ' · full-time scan, no video' : ' · beside the video') +
+      (fresh ? '' : ` · not updated for ${mmss(age)}`);
+  drawNoiseEstimate(nz, c);
+  const cv = $('nz-canvas'); const { g, W, H } = canvasCtx(cv);
+  const L = 44, R = W - 10, Tp = 24, B = H - 34;
+  g.font = MONO; g.textBaseline = 'middle';
+  const ax = NZ_AXIS;
+  const y = (v) => B - (Math.max(ax.lo, Math.min(ax.hi, v)) - ax.lo) / (ax.hi - ax.lo) * (B - Tp);
+  for (const tk of ax.ticks) {
+    g.strokeStyle = C.grid; g.lineWidth = 1; g.beginPath(); g.moveTo(L, Math.round(y(tk)) + .5); g.lineTo(R, Math.round(y(tk)) + .5); g.stroke();
+    g.fillStyle = C.axis; g.textAlign = 'right'; g.fillText(fmtNum(tk), L - 6, y(tk));
+  }
+  const target = noiseTarget(nz ? nz.lo_hz : c ? c.freq_hz : 868e6);
+  $('nz-target').textContent = `Target ${target} dBm`;
+  const dashed = () => {
+    g.strokeStyle = C.ink; g.globalAlpha = 0.75; g.lineWidth = 1.2; g.setLineDash([6, 4]); g.beginPath();
+    g.moveTo(L, Math.round(y(target)) + .5); g.lineTo(R, Math.round(y(target)) + .5); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+  };
+  g.fillStyle = C.axis; g.textAlign = 'left'; g.fillText('dBm', 8, 10);
+  g.textAlign = 'right'; g.fillText('MHz', R, H - 8);
+  const vals = nz ? nz.dbm.filter((v) => v != null) : [];
+  if (!vals.length) { dashed(); g.fillStyle = C.axis; g.textAlign = 'center'; g.fillText('no noise measured yet', (L + R) / 2, (Tp + B) / 2 - 20); $('nz-tip').hidden = true; return; }
+  const x = noiseX(cv, nz);
+  const span = Math.max(hi - lo, 1e-3);
+  const fstep = [0.5, 1, 2, 5, 10, 20, 50].find((d) => span / d <= 8) || 100;
+  g.fillStyle = C.axis; g.textAlign = 'center';
+  for (let f = Math.ceil(lo / fstep - 1e-9) * fstep; f <= hi + 1e-9; f += fstep) g.fillText(fmtNum(f, fstep < 1 ? 1 : 0), x(f), B + 12);
+  g.save(); g.beginPath(); g.rect(L, 0, R - L, H); g.clip();
+  const fs = nz.dbm.map((_, i) => lo + i * step);
+  dashed();
+  const traces = [
+    [nz.dbm, C.accent, []],
+    [nz.p5, C.warn, [5, 3]],
+    [nz.p95, C.bad, [2, 3]],
+  ];
+  for (const [values, color, pattern] of traces) {
+    const ink = fresh ? color : C.axis;
+    if (n === 1 && values[0] != null) {
+      g.fillStyle = ink; g.beginPath(); g.arc(x(fs[0]), y(values[0]), pattern.length ? 2 : 4, 0, 7); g.fill();
+    }
+    g.setLineDash(pattern);
+    line(g, fs, values, x, y, step * 1.5, ink, 2);
+    g.setLineDash([]);
+  }
+  // off the scale: a mark on the edge
+  g.fillStyle = C.bad;
+  for (let i = 0; i < n; i++) if (nz.dbm[i] != null && nz.dbm[i] > ax.hi) { g.beginPath(); g.moveTo(x(fs[i]) - 4, Tp + 6); g.lineTo(x(fs[i]) + 4, Tp + 6); g.lineTo(x(fs[i]), Tp); g.fill(); }
+  g.restore();
+  const tip = $('nz-tip');
+  if (nzHover != null) {
+    const i = Math.max(0, Math.min(n - 1, Math.round((nzHover - lo) / step)));
+    const px = x(fs[i]);
+    g.strokeStyle = C.ink; g.lineWidth = 1; g.beginPath(); g.moveTo(px + .5, Tp); g.lineTo(px + .5, B); g.stroke();
+    tipAt(tip, cv.parentElement, px + cv.offsetLeft, y(nz.dbm[i] ?? ax.lo) + cv.offsetTop,
+      `<b>${fs[i].toFixed(3)} MHz</b><div class="tr"><span>Median, 30 s</span><span>${fmtNum(nz.dbm[i], 1)} dBm</span></div>` +
+      `<div class="tr"><span>p5, 30 s</span><span>${fmtNum(nz.p5[i], 1)} dBm</span></div>` +
+      `<div class="tr"><span>p95, 30 s</span><span>${fmtNum(nz.p95[i], 1)} dBm</span></div>`);
+  } else tip.hidden = true;
+}
+$('nz-canvas').addEventListener('mousemove', (e) => {
+  const nz = st && st.ground.noise;
+  if (!nz || !nz.dbm.length) return;
+  nzHover = noiseX(e.currentTarget, nz).inv(e.offsetX); drawNoise();
+});
+$('nz-canvas').addEventListener('mouseleave', () => { nzHover = null; drawNoise(); });
 
 // ---- Picture options (saved by the app)
 let prefs = null;
@@ -395,27 +600,32 @@ function drawRec() {
   $('rec-chip').hidden = !r;
   if (r) $('rec-text').textContent = `REC ${mmss(Date.now() / 1000 - r.started)} · ${bytes(r.bytes)}`;
   const b = $('rec-btn');
-  b.textContent = r ? 'Stop recording (R)' : 'Record (R)'; b.className = 'btn' + (r ? ' recording' : ' primary');
+  b.textContent = r ? 'Stop recording (R)' : 'Start recording (R)'; b.className = 'btn' + (r ? ' recording' : ' primary');
   $('out-dir').textContent = st.out_dir;
+  if (st.ground.error?.startsWith('cannot record:')) msg($('rec-status'), st.ground.error, false);
+  else if (r) $('rec-status').textContent = '';
   if (!!r !== drawRec.was) { drawRec.was = !!r; if (!r && current() === 'recordings') setTimeout(loadSessions, 300); }
 }
 const exporting = {}; // dir -> text
 async function loadSessions() {
-  const list = await invoke('sessions');
+  let list;
+  try { list = await invoke('sessions'); }
+  catch (e) { msg($('saved-status'), 'Could not load recordings: ' + e, false); return; }
   const tb = $('sessions');
-  if (!list.length) { tb.innerHTML = '<tr><td colspan="5" class="faint">Nothing recorded yet. Record (R) in the viewer or above.</td></tr>'; return; }
+  if (!list.length) { tb.innerHTML = '<tr><td colspan="5" class="faint">No recordings in this folder. Start recording to save a flight here.</td></tr>'; return; }
   tb.innerHTML = '';
   for (const s of list) {
     const tr = document.createElement('tr');
     const link = s.link_pct == null ? '–' : `${fmtNum(s.link_pct, s.link_pct > 99 && s.link_pct < 100 ? 2 : 1)} % · ${s.problems} problem${s.problems === 1 ? '' : 's'}`;
     tr.innerHTML = `<td>${day(s.start)} ${clock(s.start)}</td><td>${mmss(s.duration)}</td><td class="${s.problems ? 'warn-t' : ''}">${link}</td><td>${bytes(s.bytes)}</td><td class="acts"></td>`;
     const acts = tr.lastChild;
-    const open = document.createElement('button'); open.className = 'btn small primary'; open.textContent = 'Open';
+    const open = document.createElement('button'); open.className = 'btn small primary'; open.textContent = s.replayable ? 'Open replay' : 'View stats';
     open.addEventListener('click', () => openFlight(s.dir));
     acts.appendChild(open);
     if (s.replayable) {
       const ex = document.createElement('button'); ex.className = 'btn small'; ex.textContent = exporting[s.dir] || 'Export video…';
       ex.dataset.dir = s.dir;
+      ex.disabled = !!exporting[s.dir];
       ex.addEventListener('click', () => exportVideo(s.dir, s.start, s.start + s.duration));
       acts.appendChild(ex);
     } else {
@@ -425,28 +635,50 @@ async function loadSessions() {
   }
 }
 async function exportVideo(dir, from, to) {
-  const out = await invoke('export_video', { dir, from, to });
+  if (exporting[dir]) return;
   exporting[dir] = 'Exporting…';
-  $('fl-export-msg').textContent = 'Writing ' + out.split(/[\\/]/).pop() + '…'; $('fl-export-msg').className = 'small muted';
-  document.querySelectorAll(`button[data-dir]`).forEach((b) => { if (b.dataset.dir === dir) b.textContent = 'Exporting…'; });
+  exportFeedback(dir, 'Starting export…', true);
+  try { await invoke('export_video', { dir, from, to }); }
+  catch (e) {
+    delete exporting[dir];
+    exportFeedback(dir, 'Could not export: ' + e, false);
+  }
+}
+function exportFeedback(dir, message, ok) {
+  msg($('saved-status'), message, ok);
+  if (flightDir === dir) {
+    msg($('fl-export-msg'), message, ok);
+    showSel();
+  }
+  for (const b of document.querySelectorAll('button[data-dir]')) {
+    if (b.dataset.dir !== dir) continue;
+    b.disabled = !!exporting[dir];
+    b.textContent = exporting[dir] || 'Export video…';
+  }
 }
 T.event.listen('export', (e) => {
-  const p = e.payload, name = p.path.split(/[\\/]/).pop();
-  const dir = p.path.replace(/[\\/][^\\/]*$/, '');
-  const fm = $('fl-export-msg');
-  if (p.error) { fm.textContent = p.error; fm.className = 'small msg-bad'; delete exporting[dir]; }
-  else if (p.done) {
-    delete exporting[dir];
-    fm.innerHTML = ''; const a = document.createElement('a'); a.href = '#'; a.textContent = 'Saved ' + name + ' (show)';
-    a.addEventListener('click', (ev) => { ev.preventDefault(); invoke('open_folder', { path: p.path }); });
-    fm.appendChild(a); fm.className = 'small';
-  } else { fm.textContent = `Writing ${name}: ${Math.round(p.progress * 100)} %`; fm.className = 'small muted'; exporting[dir] = `Exporting ${Math.round(p.progress * 100)} %`; }
-  document.querySelectorAll('button[data-dir]').forEach((b) => { if (b.dataset.dir === dir) b.textContent = exporting[dir] || (p.error ? 'Export failed' : 'Exported ✓'); });
+  const p = e.payload;
+  const split = Math.max(p.path.lastIndexOf('/'), p.path.lastIndexOf(String.fromCharCode(92)));
+  const dir = p.path.slice(0, split), name = p.path.slice(split + 1);
+  if (p.error || p.done) delete exporting[dir];
+  else exporting[dir] = 'Exporting ' + Math.round(p.progress * 100) + '%…';
+  exportFeedback(dir, p.error ? 'Could not export ' + name + ': ' + p.error
+    : p.done ? 'Saved ' + name + ' in the recording folder.' : exporting[dir], !p.error);
+  if (p.done && !p.error && flightDir === dir) {
+    const link = document.createElement('a');
+    link.href = '#';
+    link.textContent = ' Show file';
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      invoke('open_folder', { path: p.path });
+    });
+    $('fl-export-msg').append(link);
+  }
 });
 
 // ---- Flight: the opened session's statistics, one lane per chosen graph, the replay's cursor across all of them
 async function openFlight(dir, loaded) {
-  try { flight = loaded || await invoke('open_flight', { dir }); } catch (e) { alert(e); return; }
+  try { flight = loaded || await invoke('open_flight', { dir }); } catch (e) { msg($('saved-status'), 'Could not open recording: ' + e, false); return; }
   flightDir = dir; sel = null;
   $('nav-flight').hidden = false;
   const s = flight.summary;
@@ -456,7 +688,7 @@ async function openFlight(dir, loaded) {
     ['PROBLEMS', String(flight.problems.length), flight.problems.length ? 'warn' : 'ok'],
     ['RSSI MEDIAN · MIN', `${fmtNum(s.rssi_median)} · ${fmtNum(s.rssi_min)} dBm`],
     ['PICTURES', s.frames.toLocaleString()],
-    ['PACKETS LOST', String(s.lost)],
+    ['PACKETS REBUILT · LOST', `${s.rebuilt == null ? '–' : s.rebuilt.toLocaleString()} · ${s.lost.toLocaleString()}`],
   ];
   $('fl-tiles').innerHTML = tiles.map(([k, v, c]) => `<div class="tile"><span class="k">${k}</span><span class="v ${c || ''}">${v}</span></div>`).join('');
   const pb = $('fl-problems'); pb.innerHTML = '';
@@ -465,14 +697,29 @@ async function openFlight(dir, loaded) {
     const b = document.createElement('button');
     b.innerHTML = `<b>${mmss(p.start - s.start)} · ${Math.max(1, Math.round(p.end - p.start))} s</b><span></span>`;
     b.lastChild.textContent = p.text;
+    b.disabled = !s.replayable;
     b.addEventListener('click', () => seek(Math.max(s.start, p.start - 3)));
     pb.appendChild(b);
   }
-  $('fl-export-all').disabled = !s.replayable; $('fl-export-sel').disabled = true;
+  $('fl-export-all').disabled = !s.replayable || !!exporting[dir]; $('fl-export-sel').disabled = true;
+  $('fl-action-status').textContent = '';
   $('fl-sel').textContent = s.replayable ? 'Drag on the timeline to pick a part.' : 'This session has statistics only, no packets: nothing to replay or export.';
   $('fl-export-msg').textContent = '';
   location.hash = '#flight'; show();
 }
+async function controlFlight(action) {
+  try {
+    if (action === 'play' && st?.replay?.dir !== flightDir) {
+      await invoke('open_flight', { dir: flightDir });
+    }
+    await invoke('replay_control', { action, value: null });
+    $('fl-action-status').textContent = '';
+  } catch (e) { $('fl-action-status').textContent = String(e); }
+}
+$('fl-play').addEventListener('click', () => {
+  controlFlight(st?.replay?.dir === flightDir && st.replay.playing ? 'pause' : 'play');
+});
+$('fl-live').addEventListener('click', () => controlFlight('live'));
 function flightRange() { const s = flight.summary; return [s.start, s.start + Math.max(1, s.duration)]; }
 function replayPos() {
   const r = st && st.replay;
@@ -506,9 +753,11 @@ window.addEventListener('mouseup', (e) => {
 });
 function showSel() {
   const s = flight.summary;
+  const busy = !!exporting[flightDir];
+  $('fl-export-all').disabled = !s.replayable || busy;
   if (!sel || sel[1] - sel[0] < 1) { $('fl-sel').textContent = s.replayable ? 'Drag on the timeline to pick a part.' : $('fl-sel').textContent; $('fl-export-sel').disabled = true; return; }
   $('fl-sel').innerHTML = `Selected: <span class="mono">${mmss(sel[0] - s.start)} – ${mmss(sel[1] - s.start)}</span> (${Math.round(sel[1] - sel[0])} s)`;
-  $('fl-export-sel').disabled = !s.replayable;
+  $('fl-export-sel').disabled = !s.replayable || busy;
 }
 $('fl-export-sel').addEventListener('click', () => sel && exportVideo(flightDir, sel[0], sel[1]));
 $('fl-export-all').addEventListener('click', () => { const [a, b] = flightRange(); exportVideo(flightDir, a, b); });
@@ -517,8 +766,12 @@ function drawFlight() {
   if ($('page-flight').hidden || !flight) return;
   const s = flight.summary, [a, b] = flightRange();
   const r = st && st.replay && st.replay.dir === flightDir ? st.replay : null;
+  $('fl-play').disabled = !s.replayable;
+  const playLabel = r?.playing ? 'Pause replay' : 'Play in viewer';
+  if ($('fl-play').textContent !== playLabel) $('fl-play').textContent = playLabel;
+  $('fl-live').disabled = !st?.replay;
   $('fl-sub').textContent = `${mmss(s.duration)} · ` + (r ? (r.error ? r.error : r.ended ? 'ended in the viewer' : r.playing ? `playing in the viewer${r.speed !== 1 ? ' at ' + r.speed + '×' : ''}` : 'paused in the viewer')
-    : s.replayable ? 'not in the viewer: click the timeline to play from there' : 'statistics only');
+    : s.replayable ? 'Click the timeline to jump to a time' : 'statistics only');
   const { g, W, H } = canvasCtx(cvF);
   const keys = chosen('flight').filter((k) => flight.series.some((x) => x[0] === k));
   const L = 52, R = W - 10, Tp = 12, B = H - 22;
@@ -581,7 +834,7 @@ function drawFlight() {
 function animate() { if (current() === 'flight' && st && st.replay && st.replay.playing) drawFlight(); requestAnimationFrame(animate); }
 
 // ---- state from the app
-let TOTALS = ['pkts', 'filler', 'misses', 'blocks_ok', 'blocks_lost', 'frames', 'decode_errors', 'resyncs', 'out_dropped', 'aus_dropped', 'repaired', 'crc32_bad', 'idents', 'held', 'concealed'];
+let TOTALS = ['pkts', 'filler', 'misses', 'blocks_ok', 'blocks_lost', 'frames', 'decode_errors', 'resyncs', 'out_dropped', 'repaired', 'fec_rebuilt', 'idents', 'held', 'skipped'];
 function onState(s) {
   st = s; tickAt = performance.now();
   if (s.sample && (!hist.length || s.sample.time > hist[hist.length - 1].time)) {

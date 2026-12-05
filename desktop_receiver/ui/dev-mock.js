@@ -7,15 +7,15 @@
   if (window.__TAURI__) return;
   const FIELDS = [
     ['rssi_dbm', 'RSSI (packet)', 'dBm'], ['rssi_sig_dbm', 'RSSI (signal)', 'dBm'], ['snr_db', 'SNR', 'dB'],
-    ['noise_dbm', 'Channel RSSI before packet', 'dBm'], ['lq_pct', 'Link quality', '%'], ['pps', 'Packets received', '/s'],
+    ['lq_pct', 'Link quality', '%'], ['pps', 'Packets received', '/s'],
     ['data_pps', 'Video packets', '/s'], ['filler_pps', 'Idle (filler) packets', '/s'], ['miss_ps', 'Missed slots', '/s'],
     ['crc_ps', 'CRC errors', '/s'], ['blocks_ok_ps', 'Video packets received', '/s'], ['blocks_lost_ps', 'Video packets lost', '/s'],
-    ['block_loss_pct', 'Video packet loss (1 s)', '%'], ['repaired_ps', 'Damaged packets repaired', '/s'], ['fps', 'Decoded frame rate', 'fps'],
-    ['video_kbps', 'Video bitrate', 'kbit/s'], ['latency_ms', 'Link latency (needs --stamp)', 'ms'], ['decode_ms', 'Decode time', 'ms'],
-    ['display_ms', 'Decode -> on screen', 'ms'], ['foff_hz', 'Frequency offset', 'Hz'], ['timing_us', 'Packet timing error', 'us'],
-    ['div_saved_ps', 'Diversity: packets only another receiver got', '/s'],
+    ['block_loss_pct', 'Video packet loss (1 s)', '%'], ['repaired_ps', 'Damaged packets repaired (in-packet RS)', '/s'], ['fec_rebuilt_ps', 'Video packets rebuilt from parity', '/s'], ['fps', 'Decoded frame rate', 'fps'],
+    ['video_kbps', 'Video bitrate', 'kbit/s'], ['decode_ms', 'Decode time', 'ms'],
+    ['foff_hz', 'Frequency offset', 'Hz'], ['timing_us', 'Packet timing error', 'us'],
+    ['noise_scan_dbm', "Noise on the link's channels (scan)", 'dBm'],
   ].map(([key, label, unit]) => ({ key, label, unit }));
-  const TOTALS = 15;
+  const TOTALS = 14;
   // a deterministic wobble, and a dip every few minutes
   const wave = (t, a, p) => Math.sin(t / p) * a + Math.sin(t / (p * 0.37)) * a * 0.4;
   function sampleAt(t) {
@@ -23,10 +23,10 @@
     const lq = 100 - dip * 30, lost = dip > 0.3 ? 3 * dip : 0;
     const v = {
       rssi_dbm: -84 + wave(t, 3, 40) - dip * 8, rssi_sig_dbm: -85 + wave(t, 3, 40), snr_db: 9 + wave(t, 1.2, 25) - dip * 5,
-      noise_dbm: -110 + wave(t, 1, 60), lq_pct: lq, pps: 53 * lq / 100, data_pps: 50 * lq / 100, filler_pps: 3, miss_ps: 53 - 53 * lq / 100,
-      crc_ps: 0, blocks_ok_ps: 50 * lq / 100, blocks_lost_ps: lost, block_loss_pct: lost * 2, repaired_ps: 0,
-      fps: 29 + wave(t, 1.5, 10) - dip * 12, video_kbps: 90 + wave(t, 6, 15) - dip * 40, latency_ms: null, decode_ms: 1.2,
-      display_ms: 2.5, foff_hz: 400 + wave(t, 80, 120), timing_us: wave(t, 20, 30), div_saved_ps: null,
+      noise_scan_dbm: -110 + wave(t, 1, 60), lq_pct: lq, pps: 53 * lq / 100, data_pps: 50 * lq / 100, filler_pps: 3, miss_ps: 53 - 53 * lq / 100,
+      crc_ps: 0, blocks_ok_ps: 50 * lq / 100, blocks_lost_ps: lost, block_loss_pct: lost * 2, repaired_ps: 0, fec_rebuilt_ps: lost,
+      fps: 29 + wave(t, 1.5, 10) - dip * 12, video_kbps: 90 + wave(t, 6, 15) - dip * 40, decode_ms: 1.2,
+      foff_hz: 400 + wave(t, 80, 120), timing_us: wave(t, 20, 30),
     };
     return { time: t, values: FIELDS.map((f) => v[f.key] ?? null), totals: Array.from({ length: TOTALS }, (_, i) => Math.floor((t % 10000) / (i + 3))) };
   }
@@ -54,6 +54,10 @@
     return {
       ground: { port: 'COM8', error: '', who: [['board', 'hat'], ['git', 'e7e9218e'], ['fmt', '4']], cfg: { freq_hz: 868000000, pwr_dbm: -9.5, locked: true, hop: null },
         profile: 'K profile freq_hz=868000000 hop=0,0,0 pwr=-19 saved=1', ident: [t - 95, 'N0CALL'], status: '',
+        noise: { lo_hz: 858000000, step_hz: 1000000, auto: true, full: false, updated: t - 0.4,
+          dbm: Array.from({ length: 21 }, (_, i) => -107 + wave(t + i * 7, 1, 3) + (i === 6 ? 5 : i === 10 ? 3 : 0)),
+          p5: Array.from({ length: 21 }, (_, i) => -111 + wave(t + i * 7, 1, 3) + (i === 6 ? 5 : i === 10 ? 3 : 0)),
+          p95: Array.from({ length: 21 }, (_, i) => -104 + wave(t + i * 7, 1, 3) + (i === 6 ? 7 : i === 10 ? 3 : 0)) },
         problems: location.hash.includes('problems') ? ['COM9: Ground firmware 1234abcd is not up to date (this app: e7e9218e): update it on the setup site, Ground page'] : [] },
       recording: null, replay, out_dir: 'C:\\Users\\pilot\\HorizonReceiver', bar: true,
       render: { gpu: 'test', mode: 'Hardware: Independent Flip', screen: '2560x1440', tearing: true, error: '' }, sample: sampleAt(t),
@@ -62,7 +66,10 @@
   const handlers = {
     fields: () => FIELDS, state, history: ({ since }) => { const out = []; for (let t = Math.max(start, since + 0.5); t < now(); t += 0.5) out.push(sampleAt(t)); return out; },
     sessions: () => sessions, open_flight: ({ dir }) => { const f = flight(dir); replay = { dir, name: f.summary.name, start: f.summary.start, end: f.summary.start + f.summary.duration, pos: f.summary.start + 30, playing: true, speed: 1, ended: false, error: '' }; return f; },
-    replay_control: ({ action, value }) => { if (replay && action === 'seek') replay.pos = value; if (action === 'live') replay = null; },
+    replay_control: ({ action, value }) => { if (replay && action === 'seek') replay.pos = value;
+      if (replay && action === 'play') replay.playing = true;
+      if (replay && action === 'pause') replay.playing = false;
+      if (action === 'live') replay = null; },
     get_prefs: () => prefs, set_prefs: ({ p }) => { prefs = p; }, export_video: ({ dir }) => dir + '\\video.mp4', choose_out_dir: () => null, pick_flight: () => null,
   };
   const listeners = {};

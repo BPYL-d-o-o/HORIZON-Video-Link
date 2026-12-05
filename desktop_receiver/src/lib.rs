@@ -15,6 +15,7 @@ pub mod engine;
 #[cfg(windows)]
 mod export;
 pub mod hold;
+pub mod noise;
 #[cfg(windows)]
 mod render;
 pub mod replay;
@@ -28,6 +29,7 @@ pub use app::run;
 mod app {
     use crate::decoder::Decoder;
     use crate::engine::{self, IdentAssembler, Line, Stream, StreamSink};
+    use crate::noise::{self, Noise};
     use crate::render::*;
     use crate::replay;
     use crate::session::{self, unix_now, Recorder};
@@ -44,7 +46,7 @@ mod app {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, GetStockObject, MonitorFromPoint, MonitorFromWindow, BLACK_BRUSH, HBRUSH, HMONITOR,
-        MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
+        MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
@@ -99,9 +101,12 @@ mod app {
         profile: Option<String>,
         ident: Option<(f64, String)>,
         status: String,
+        noise: Option<Noise>,
+        /// the noise on the link from the newest scan: (unix time, estimate)
+        noise_est: Option<(f64, noise::Estimate)>,
         lost: u64,
         repaired: u64,
-        /// video packets rebuilt by the block FEC (not in stats.csv)
+        /// video packets rebuilt by the block FEC
         fec_recovered: u64,
         /// what is wrong with the Grounds plugged in: one that does not open, firmware not up to date
         problems: Vec<String>,
@@ -168,6 +173,8 @@ mod app {
         dec_tx: SyncSender<DecMsg>,
         /// developer: injected packet loss (share 0..1, average burst length in slots); never saved, off at start
         inject: Mutex<(f64, f64)>,
+        /// the first noise reading after a Ground is opened is a full-time scan (no transmitter heard)
+        noise_check: AtomicBool,
         /// the link warning shown as an outline around the video: (0 none, 1 weak, 2 critical, why)
         alert: Mutex<(u8, String)>,
         /// unix time of the newest live picture (f64 bits)
@@ -400,6 +407,7 @@ mod app {
                 live.stats.missed(t, true)
             }
             Line::Miss { .. } => live.stats.missed(t, false),
+            Line::Skip => live.stats.skipped(),
             Line::Cfg {
                 freq_hz,
                 pwr_dbm,
@@ -422,7 +430,31 @@ mod app {
                 live.stats.ident();
                 live.ident = Some((t, text.clone()));
             }
-            Line::Status(s) => live.status = s.clone(),
+            Line::Status(s) => {
+                if let Some(n) = s
+                    .split_whitespace()
+                    .find_map(|kv| kv.strip_prefix("out_dropped=")?.parse().ok())
+                {
+                    live.stats.out_dropped(n);
+                }
+                live.status = s.clone();
+            }
+            Line::Noise {
+                lo_hz,
+                step_hz,
+                n,
+                first,
+                flags,
+                dbm,
+            } => {
+                let nz = live.noise.get_or_insert_with(Noise::default);
+                nz.add(*lo_hz, *step_hz, *n, *first, *flags, dbm, t);
+                let est = live.cfg.as_ref().and_then(|c| noise::estimate(nz, c.freq_hz, c.hop));
+                if let Some(e) = est {
+                    live.stats.noise_scan(t, e.dbm);
+                    live.noise_est = Some((t, e));
+                }
+            }
             Line::Other => {}
         }
     }
@@ -557,10 +589,12 @@ mod app {
                 l.error.clear();
                 l.who.clear();
                 l.profile = None;
+                l.noise = None;
+                l.noise_est = None;
                 l.problems = problems;
                 l.fw_problem = None;
             }
-            let _ = port.write_all(b"W\nK\n"); // who it is, and the link it keeps
+            let _ = port.write_all(b"W\nK\nN auto\nN live\n"); // identity, link and automatic live scan
             let mut stream = Stream::default();
             let mut idents = IdentAssembler::default();
             let mut sink = Sink {
@@ -574,7 +608,30 @@ mod app {
             // the first moments after opening: what the USB buffer held from before, with gaps that are not losses
             let opened = std::time::Instant::now();
             let mut checked = std::time::Instant::now();
+            // The first noise reading: beside the video when a transmitter is heard within NOISE_WAIT, else
+            // NOISE_FULL of the full-time scan (no video), then back to the video.
+            let opened_at = unix_now();
+            let mut check = NoiseCheck::Waiting;
+            sh.noise_check.store(false, Ordering::Relaxed);
             loop {
+                match check {
+                    NoiseCheck::Waiting if opened.elapsed() > NOISE_WAIT => {
+                        let heard = sh.live.lock().unwrap().last_heard >= opened_at;
+                        check = if heard {
+                            NoiseCheck::Done
+                        } else {
+                            let _ = port.write_all(b"N full\n");
+                            sh.noise_check.store(true, Ordering::Relaxed);
+                            NoiseCheck::Full(std::time::Instant::now())
+                        };
+                    }
+                    NoiseCheck::Full(at) if at.elapsed() > NOISE_FULL => {
+                        let _ = port.write_all(b"N live\n");
+                        sh.noise_check.store(false, Ordering::Relaxed);
+                        check = NoiseCheck::Done;
+                    }
+                    _ => {}
+                }
                 // a Ground plugged in or out: check them all again
                 if checked.elapsed() > Duration::from_secs(2) {
                     checked = std::time::Instant::now();
@@ -629,6 +686,7 @@ mod app {
                         }
                         for _ in 0..std::mem::take(&mut sink.recovered) {
                             l.stats.block(t, false); // rebuilt by the block FEC: received after all
+                            l.stats.fec_rebuilt(t);
                             l.fec_recovered += 1;
                         }
                     }
@@ -1155,6 +1213,32 @@ mod app {
         }
     }
 
+    fn shell_window(hwnd: HWND, include_desktop: bool) -> bool {
+        let mut class = [0u16; 32];
+        let len = unsafe { GetClassNameW(hwnd, &mut class) };
+        let class = &class[..len.max(0) as usize];
+        let is_class = |name: &str| class.iter().copied().eq(name.encode_utf16());
+        is_class("Shell_TrayWnd") || is_class("Shell_SecondaryTrayWnd")
+            || (include_desktop && (is_class("Progman") || is_class("WorkerW")))
+    }
+
+    fn taskbar_covers_viewer(hwnd: HWND, monitor: HMONITOR) -> bool {
+        unsafe {
+            let mut cursor = hwnd;
+            for _ in 0..64 {
+                let Ok(above) = GetWindow(cursor, GW_HWNDPREV) else { break };
+                if IsWindowVisible(above).as_bool()
+                    && MonitorFromWindow(above, MONITOR_DEFAULTTONULL) == monitor
+                    && shell_window(above, false)
+                {
+                    return true;
+                }
+                cursor = above;
+            }
+        }
+        false
+    }
+
     // Presents the newest picture at once.
     fn render_thread(sh: Arc<Shared>) {
         let hwnd = match video_window() {
@@ -1186,6 +1270,8 @@ mod app {
         let Some(mut r) = start(hwnd) else { return };
         let mut monitor = monitor_of(hwnd).0;
         let mut last_size = (0u32, 0u32);
+        let mut panel_topmost = false;
+        let mut checked_taskbar = std::time::Instant::now();
         let mut frame_log = FRAME_LOG
             .get()
             .and_then(|p| std::fs::File::create(p).ok())
@@ -1208,6 +1294,38 @@ mod app {
                 while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
                     let _ = TranslateMessage(&m);
                     DispatchMessageW(&m);
+                }
+            }
+            // Explorer may raise the taskbar again without a focus change after Settings opens.
+            let settings_open = panel_open();
+            if settings_open || panel_topmost {
+                unsafe {
+                    let foreground = GetForegroundWindow();
+                    let mut foreground_pid = 0;
+                    GetWindowThreadProcessId(foreground, Some(&mut foreground_pid));
+                    let topmost = settings_open
+                        && (foreground_pid == std::process::id()
+                            || (panel_topmost && (foreground.0.is_null()
+                                || shell_window(foreground, true)
+                                || MonitorFromWindow(foreground, MONITOR_DEFAULTTONULL) != monitor)));
+                    let check_order = topmost && checked_taskbar.elapsed() >= Duration::from_millis(125);
+                    if check_order {
+                        checked_taskbar = std::time::Instant::now();
+                    }
+                    if (panel_topmost != topmost || (check_order && taskbar_covers_viewer(hwnd, monitor)))
+                        && SetWindowPos(
+                            hwnd,
+                            Some(if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST }),
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+                        )
+                        .is_ok()
+                    {
+                        panel_topmost = topmost;
+                    }
                 }
             }
             // the window fills the monitor it is on; another monitor: drawn by that monitor's GPU
@@ -1344,6 +1462,9 @@ mod app {
         profile: Option<String>,
         ident: Option<(f64, String)>,
         status: String,
+        noise: Option<Noise>,
+        /// the noise on the link from the newest scan (the same rules as the Settings window's estimate)
+        noise_estimate: Option<noise::Estimate>,
         /// errors to show: a Ground that does not open, firmware not up to date
         problems: Vec<String>,
     }
@@ -1376,6 +1497,8 @@ mod app {
                 profile: l.profile.clone(),
                 ident: l.ident.clone(),
                 status: l.status.clone(),
+                noise: l.noise.clone(),
+                noise_estimate: l.noise_est.as_ref().map(|x| x.1.clone()),
                 problems: l.fw_problem.iter().chain(l.problems.iter()).cloned().collect(),
             }
         };
@@ -1442,6 +1565,9 @@ mod app {
         detail += &format!("  ·  repaired {rep} · lost {lost}");
         if fec > 0 {
             detail += &format!(" · rebuilt {fec} (block FEC)");
+        }
+        if sh().noise_check.load(Ordering::Relaxed) {
+            detail = format!("CHECKING THE NOISE: no transmitter heard, so 10 s of noise scan first  ·  {detail}");
         }
         let (level, why) = sh().alert.lock().unwrap().clone();
         if level > 0 {
@@ -1517,6 +1643,17 @@ mod app {
     /// The link warning from one statistics sample. SNR margin: the SNR above what SF5 needs (-2.5 dB plus ~1 dB
     /// implementation loss), as on the Link budget page. Weak: link quality under 95 % or under 6 dB margin;
     /// critical: under 70 %, under 3 dB, or the signal gone. Only once the link has been up.
+    #[derive(Clone, Copy)]
+    enum NoiseCheck {
+        Waiting,
+        Full(std::time::Instant),
+        Done,
+    }
+    const NOISE_WAIT: Duration = Duration::from_secs(5);
+    const NOISE_FULL: Duration = Duration::from_secs(10);
+    /// a noise estimate older than this (no scan lines since) raises no alert
+    const NOISE_ALERT_S: f64 = 60.0;
+
     struct Alerter {
         had_link: bool,
         level: u8,
@@ -1654,6 +1791,16 @@ mod app {
             } else {
                 alert
             };
+            // a noisy site, when the link itself gives no warning: an outline of level 1 at most (it costs range,
+            // it does not mean the link is failing)
+            if alert.0 == 0 && !sh.replaying.load(Ordering::Relaxed) {
+                let est = sh.live.lock().unwrap().noise_est.clone();
+                if let Some((_, e)) = est.filter(|(at, _)| unix_now() - at < NOISE_ALERT_S) {
+                    if noise::level(&e) > 0 {
+                        alert = (1, noise::alert_text(&e));
+                    }
+                }
+            }
             // testing only (with --shot): HZ_TEST_ALERT=1|2 shows that warning level
             if let Some(l) = std::env::var("HZ_TEST_ALERT")
                 .ok()
@@ -1702,14 +1849,6 @@ mod app {
         sh().outbox.lock().unwrap().push(cmd);
     }
     #[tauri::command]
-    fn set_frequency(hz: u64) -> Result<(), String> {
-        if !(150_000_000..=960_000_000).contains(&hz) && !(2_400_000_000..=2_483_500_000).contains(&hz) {
-            return Err("the frequency must be 150 to 960 MHz, or in the 2.4 GHz band (2400 to 2483.5 MHz)".into());
-        }
-        send(format!("F {hz}"));
-        Ok(())
-    }
-    #[tauri::command]
     fn set_power(dbm: f64) -> Result<(), String> {
         let half = (dbm * 2.0).round() as i32;
         if !(-19..=44).contains(&half) {
@@ -1718,16 +1857,40 @@ mod app {
         send(format!("P {half}"));
         Ok(())
     }
-    #[tauri::command]
-    fn set_hopping(centre_hz: u64, n: u32, spacing_hz: u64) -> Result<(), String> {
+    fn validate_plan(centre_hz: u64, n: u32, spacing_hz: u64) -> Result<(), String> {
+        let band_of = |f| match f {
+            150_000_000..=960_000_000 => Some(0),
+            2_400_000_000..=2_483_500_000 => Some(1),
+            _ => None,
+        };
+        let band = band_of(centre_hz).ok_or("Enter a frequency in 150–960 MHz or 2400–2483.5 MHz.")?;
         if n == 0 {
-            send(format!("H {centre_hz} 0"));
             return Ok(());
         }
-        if !(2..=128).contains(&n) || spacing_hz == 0 || spacing_hz % 1000 != 0 {
-            return Err("hopping: 2 to 128 channels, spacing a whole number of kHz".into());
+        if !(2..=128).contains(&n) || spacing_hz == 0 || spacing_hz % 1000 != 0 || spacing_hz / 1000 > u16::MAX as u64 {
+            return Err("Hopping requires 2 to 128 channels and spacing in whole kHz.".into());
         }
+        let lo = centre_hz.checked_sub(u64::from(n / 2) * spacing_hz);
+        let hi = centre_hz.checked_add(u64::from(n - 1 - n / 2) * spacing_hz);
+        if lo.and_then(band_of) != Some(band) || hi.and_then(band_of) != Some(band) {
+            return Err("All hopping channels must be in the same supported band.".into());
+        }
+        Ok(())
+    }
+    #[tauri::command]
+    fn set_hopping(centre_hz: u64, n: u32, spacing_hz: u64) -> Result<(), String> {
+        validate_plan(centre_hz, n, spacing_hz)?;
         send(format!("H {centre_hz} {n} {spacing_hz}"));
+        Ok(())
+    }
+    #[tauri::command]
+    fn save_ground_plan(centre_hz: u64, n: u32, spacing_hz: u64, dbm: f64) -> Result<(), String> {
+        validate_plan(centre_hz, n, spacing_hz)?;
+        let pwr = (dbm * 2.0).round() as i32;
+        if !(-19..=44).contains(&pwr) {
+            return Err("Enter a power between −9.5 and 22 dBm.".into());
+        }
+        send(format!("K {centre_hz} {n} {spacing_hz} {pwr}"));
         Ok(())
     }
     #[tauri::command]
@@ -1975,9 +2138,9 @@ mod app {
                 fields,
                 state,
                 history,
-                set_frequency,
                 set_power,
                 set_hopping,
+                save_ground_plan,
                 record,
                 sessions,
                 open_flight,
@@ -2028,6 +2191,7 @@ mod app {
                     render: Mutex::new(RenderInfo::default()),
                     dec_tx,
                     inject: Mutex::new((0.0, 1.0)),
+                    noise_check: AtomicBool::new(false),
                     alert: Mutex::new((0, String::new())),
                     last_picture: AtomicU64::new(0),
                     notice: Mutex::new(None),

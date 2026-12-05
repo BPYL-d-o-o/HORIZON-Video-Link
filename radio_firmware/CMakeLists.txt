@@ -41,8 +41,10 @@ endif()
 # Raspberry Pi vendor id 2e8a and the USB serial number = the chip id, not by these names).
 set(HZ_USB_PRODUCT_hat_rx "Horizon HAT receiver")
 set(HZ_USB_PRODUCT_ground_unit "Horizon Dev Ground Unit")
+set(HZ_USB_PRODUCT_micro_vrx "Horizon micro-VRx receiver")
 set(HZ_USB_PRODUCT_hat_tx "Horizon HAT transmitter")
 set(HZ_USB_PRODUCT_air_radio "Horizon Dev Air radio")
+set(HZ_USB_PRODUCT_micro_vtx "Horizon micro-VTx radio")
 
 function(hz_target name)
     add_executable(${name} src/main.c src/common.c src/tx.c src/rx.c src/radio.c src/radio_hal.c src/usb_descriptors.c ${LR20XX_SRC} ${ARGN})
@@ -82,6 +84,12 @@ hz_target(ground_unit)
 target_compile_definitions(ground_unit PRIVATE HZ_BOARD=4 PICO_FLASH_SIZE_BYTES=2097152)
 target_link_libraries(ground_unit hardware_flash)
 
+# micro_vrx: the same receiver on the micro-VRx (RP2354A + bare LR2021, receive only: src/board.h HZ_BOARD 6,
+# micro-VRx/README.md). micro-VRx/CMakeLists.txt builds the same target on its own.
+hz_target(micro_vrx)
+target_compile_definitions(micro_vrx PRIVATE HZ_BOARD=6 PICO_FLASH_SIZE_BYTES=2097152)
+target_link_libraries(micro_vrx hardware_flash)
+
 # air_radio: the same transmitter on the Horizon Dev Air (Luckfox Pico, RP2354A and NiceRF LoRa2021F33 on
 # one board; pins in src/board.h, HZ_BOARD 3). Identical radio, slots, command slots and over-the-air format as
 # hat_tx; the host is the Luckfox (transmitter/), its SPI a PIO slave (HZ_HOST_PIO); radio on SPI1 with the
@@ -102,3 +110,11 @@ target_link_libraries(air_radio hardware_dma hardware_pio hardware_flash)
 # VCO / 3 / 3. clk_peri follows clk_sys, so SPI and UART rates are computed from 160 MHz; timers are unaffected.
 target_compile_definitions(air_radio PRIVATE SYS_CLK_HZ=160000000 PLL_SYS_VCO_FREQ_HZ=1440000000
                            PLL_SYS_POSTDIV1=3 PLL_SYS_POSTDIV2=3)
+
+# micro_vtx: the same transmitter on the micro-VTx (an RV1103 board with an RP2354A and a bare LR2021: src/board.h
+# HZ_BOARD 5, micro-VTx/README.md). Its card image is the Air image with this firmware (luckfox_image/air_build.sh).
+hz_target(micro_vtx)
+target_compile_definitions(micro_vtx PRIVATE LIVE_TX HZ_HOST_PIO HZ_BOARD=5 PICO_FLASH_SIZE_BYTES=2097152
+                           TX_POWER_HALF_DBM=\(${HZ_AIR_TX_POWER}\)
+                           SYS_CLK_HZ=160000000 PLL_SYS_VCO_FREQ_HZ=1440000000 PLL_SYS_POSTDIV1=3 PLL_SYS_POSTDIV2=3)
+target_link_libraries(micro_vtx hardware_dma hardware_pio hardware_flash)

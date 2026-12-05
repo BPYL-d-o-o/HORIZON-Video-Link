@@ -8,6 +8,8 @@ pub const NO_PICTURE_S: f64 = 0.5;
 /// While a link is being established (the app just started, or packets just started arriving again after a gap) the
 /// first picture takes a few seconds: no notice during that time.
 pub const LINK_GRACE_S: f64 = 5.0;
+/// Give brief stalls time to recover before showing the keyframe notice, even after packet loss.
+const KEYFRAME_NOTICE_S: f64 = 1.0;
 
 /// What the diagnosis looks at. Times are unix seconds; 0 = never.
 #[derive(Clone, Debug, Default)]
@@ -187,9 +189,12 @@ pub fn diagnose(d: &Inputs) -> Option<(String, String)> {
     if weak {
         return n("LINK TOO WEAK", weak_text());
     }
+    if waited < KEYFRAME_NOTICE_S {
+        return None;
+    }
     n(
         "WAITING FOR A KEYFRAME",
-        "Video is arriving; the picture returns with the next keyframe (within about 2 s).".into(),
+        "The receiver needs a complete keyframe to resume the picture.".into(),
     )
 }
 

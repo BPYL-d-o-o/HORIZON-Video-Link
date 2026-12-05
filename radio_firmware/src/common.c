@@ -2,6 +2,7 @@
 #include "common.h"
 
 char g_id[2 * PICO_UNIQUE_BOARD_ID_SIZE_BYTES + 1];
+const char g_fw_git[] = HZ_FW_GIT;
 // Reported in the identity frame, so a radio that does not start does not look like a dead SPI link.
 // 0 = not tried yet, 1 = running, 2 = failing.
 volatile uint8_t g_radio_state;
@@ -44,7 +45,7 @@ void hz_guard_stop(void) {  // before a reboot on purpose, or a long time with i
 }
 int who_line(char* out, unsigned sz) {
     return snprintf(out, sz, "W board=%s board_id=%u fw=%s git=%s fmt=%u uid=%s radio=%s%s\n", HZ_BOARD_NAME,
-                    (unsigned)HZ_BOARD, HZ_FW_TARGET, HZ_FW_GIT, HZ_OTA_FORMAT, g_id, radio_state_name(), g_reset);
+                    (unsigned)HZ_BOARD, HZ_FW_TARGET, g_fw_git, HZ_OTA_FORMAT, g_id, radio_state_name(), g_reset);
 }
 void who_print(void) {
     char l[208];

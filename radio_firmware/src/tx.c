@@ -129,7 +129,7 @@ static void call_stage_apply(const vcmd_t* c) {
     call_set(call_stage, len);
 }
 // Pairing profile, transmitter side (hat_tx): the receiver's "K" lines, so the setup site pairs the HAT over USB like
-// the Ground. Host plan / power records override the saved profile until the next restart. The stored link is
+// the Ground. Applied radio changes also update the flash profile. The stored link is
 // for reading back only; the TX's link comes from its callsign.
 //   "K"                                           -> K profile freq_hz=.. hop=n,spacing_hz pwr=.. saved=0|1 link=..
 //                                                    callblob=<hex>|-   (the saved plan, else the current one)
@@ -185,21 +185,34 @@ static void tx_prof_command(const char* s) {
     g_tx_prof_save = true;
 }
 // Interrupts off ~50 ms: call between two packets.
-static void tx_prof_store(void) {
+static bool tx_prof_write(uint32_t hz, const hop_t* h, int8_t pwr) {
     static uint8_t page[FLASH_PAGE_SIZE];
     memset(page, 0xFF, sizeof page);
-    prof_encode(page, g_tx_prof_hz, &g_tx_prof_hop, g_tx_prof_pwr, g_link);
-    uint32_t ir = save_and_disable_interrupts();
-    flash_range_erase(PROF_FLASH_OFF, FLASH_SECTOR_SIZE);
-    flash_range_program(PROF_FLASH_OFF, page, FLASH_PAGE_SIZE);
-    restore_interrupts(ir);
-    if (memcmp((const void*)(XIP_BASE + PROF_FLASH_OFF), page, PROF_LEN)) { printf("C fail profile (flash write)\n"); return; }
+    prof_encode(page, hz, h, pwr, g_link);
+    const void* flash = (const void*)(XIP_BASE + PROF_FLASH_OFF);
+    if (memcmp(flash, page, PROF_LEN)) {
+        uint32_t ir = save_and_disable_interrupts();
+        flash_range_erase(PROF_FLASH_OFF, FLASH_SECTOR_SIZE);
+        flash_range_program(PROF_FLASH_OFF, page, FLASH_PAGE_SIZE);
+        restore_interrupts(ir);
+        if (memcmp(flash, page, PROF_LEN)) { printf("C fail profile (flash write)\n"); return false; }
+    }
+    g_tx_prof_hz = hz; g_tx_prof_hop = *h; g_tx_prof_pwr = pwr;
     g_tx_prof_saved = true;
-    if (g_tx_prof_hz != g_freq_hz || !hop_same(&g_tx_prof_hop, &g_hop)) {  // announced, then applied in step with the receivers
+    return true;
+}
+
+static void tx_prof_store(void) {
+    if (!tx_prof_write(g_tx_prof_hz, &g_tx_prof_hop, g_tx_prof_pwr)) return;
+    if (g_tx_prof_hz != g_freq_hz || !hop_same(&g_tx_prof_hop, &g_hop)) {
         g_local_hop_hz = g_tx_prof_hz; g_local_hop = g_tx_prof_hop; g_local_hop_req = true;
     }
     g_local_pwr_req = g_tx_prof_pwr;
     tx_prof_print("saved");
+}
+
+static void tx_prof_save_current(void) {
+    if (tx_prof_write(g_freq_hz, &g_hop, g_txpwr)) tx_prof_print("saved");
 }
 
 // Firmware update over the host link (luckfox_image/rp2354_spi_update.c); SWD is the fallback.
@@ -569,12 +582,13 @@ static void who_frame(uint8_t* f) {
     f[0] = 0xC3; f[1] = 0x49;
     f[2] = HZ_ID_VERSION; f[3] = (uint8_t)HZ_BOARD; f[4] = HZ_OTA_FORMAT;
     uint32_t h = 0;
-    const char* g = HZ_FW_GIT;
+    const char* g = g_fw_git;
     for (unsigned i = 0; i < 8 && hexval(g[i]) >= 0; i++) h = h << 4 | (uint32_t)hexval(g[i]);
     f[5] = (uint8_t)h; f[6] = (uint8_t)(h >> 8); f[7] = (uint8_t)(h >> 16); f[8] = (uint8_t)(h >> 24);
     f[9] = strstr(g, "dirty") ? 1u : 0u;
 #ifdef LIVE_TX
     if (g_call_len) f[9] |= 2u;      // bit 1: the TX has a callsign (without one it stays silent)
+    if (g_tx_prof_saved) f[9] |= 8u;  // bit 3: a radio profile is stored in flash
     if (g_call_default) f[9] |= 4u;  // bit 2: it is the N0CALL default (none stored)
 #endif
     pico_unique_board_id_t uid;
@@ -796,7 +810,7 @@ static void air_status(uint8_t* e, bool stopping) {
                : (g_host_seen_us && now - g_host_seen_us < 1000000u) ? AIR_ST_NO_VIDEO
                : (g_host_seen_us || g_host_rec_us) ? AIR_ST_SILENT : AIR_ST_NO_HOST;
     uint32_t up = (uint32_t)(now / 1000000u), h = 0;
-    const char* g = HZ_FW_GIT;
+    const char* g = g_fw_git;
     for (unsigned i = 0; i < 8 && hexval(g[i]) >= 0; i++) h = h << 4 | (uint32_t)hexval(g[i]);
     e[3] = 0x48; e[4] = 0x53; e[5] = 1u; e[6] = st;
     e[7] = (uint8_t)rec; e[8] = (uint8_t)(rec >> 8); e[9] = (uint8_t)seen; e[10] = (uint8_t)(seen >> 8);
@@ -889,14 +903,17 @@ static void run_live_tx(void) {
                     ann_left = CMD_ACKS; last_plan_ann = seq;
                     printf("C applied hop freq_hz=%lu n=%u spacing_hz=%lu pwr=%d cal=%d (while silent)\n",
                            (unsigned long)g_freq_hz, g_hop.n, (unsigned long)g_hop.step_khz * 1000u, pwr, ok);
+                    if (ok) tx_prof_save_current();
                     ev_count++; host_status_publish();
                 }
                 if (g_local_pwr_req != INT16_MIN) {
                     int8_t p = (int8_t)g_local_pwr_req;
                     g_local_pwr_req = INT16_MIN;
-                    if (radio_set_power(p)) { pwr = p; g_txpwr = p; ann_left = CMD_ACKS; printf("C local pwr=%d (while silent)\n", p); }
+                    if (radio_set_power(p)) { pwr = p; g_txpwr = p; ann_left = CMD_ACKS; printf("C local pwr=%d (while silent)\n", p); tx_prof_save_current(); }
                     ev_count++; host_status_publish();
                 }
+                uint64_t now = time_us_64();
+                while (now + 150 > t) { t += SLOT_US; seq++; late++, tot_late++; }
                 while (time_us_64() < t) poll_host();
                 slot_report(seq);
                 tx_usb_poll();
@@ -911,10 +928,14 @@ static void run_live_tx(void) {
             if (radio_set_power(p)) {
                 pwr = p; g_txpwr = p; ann_left = CMD_ACKS;
                 printf("C local pwr=%d\n", p);
+                if (!g_local_hop_req) tx_prof_save_current();
             } else {
                 printf("C fail pwr=%d (radio)\n", p);
             }
             ev_count++; host_status_publish();
+            uint64_t now = time_us_64();
+            while (now + 150 > t) { t += SLOT_US; seq++; late++, tot_late++; }
+            s16 = (uint16_t)seq;
         }
         if (g_local_hop_req && !act_valid) {
             // TX-side hop plan change: announced CMD_ACKS times ahead (ACK format, id 0xFF), then applied like a
@@ -928,7 +949,11 @@ static void run_live_tx(void) {
                    (unsigned long)act.hstep * 1000u, act.eff);
         }
         if (act_valid && sdiff16(s16, act.eff) >= 0) {  // the agreed slot: apply the change
-            if (act.flags & CMD_F_PWR) { radio_set_power(act.pwr); pwr = act.pwr; g_txpwr = pwr; ann_left = CMD_ACKS; }
+            bool ok = true;
+            if (act.flags & CMD_F_PWR) {
+                ok = radio_set_power(act.pwr);
+                if (ok) { pwr = act.pwr; g_txpwr = pwr; ann_left = CMD_ACKS; }
+            }
             if (act.flags == CMD_F_CALL) {
                 call_stage_apply(&act);
                 ev_count++; host_status_publish();
@@ -936,7 +961,7 @@ static void run_live_tx(void) {
                 hop_t h = {act.hn, act.hstep};
                 hop_set(&h);
                 g_freq_hz = act.hz;
-                bool ok = hop_retune();
+                ok = hop_retune();
                 cur_hz = g_freq_hz;
                 ann_left = CMD_ACKS; last_plan_ann = seq;
                 int16_t d = sdiff16((uint16_t)(act.eff + CMD_QUIET), s16);
@@ -946,7 +971,7 @@ static void run_live_tx(void) {
                 ev_count++; host_status_publish();
             } else if ((act.flags & CMD_F_FREQ) && act.hz != g_freq_hz) {
                 if (g_hop.n && !hop_valid(act.hz, &g_hop)) { hop_t f = {0}; hop_set(&f); }  // (the RX checks this first)
-                bool ok = g_hop.n ? (g_freq_hz = act.hz, hop_retune()) : radio_retune(act.hz);
+                ok = g_hop.n ? (g_freq_hz = act.hz, hop_retune()) : radio_retune(act.hz);
                 g_freq_hz = act.hz;
                 cur_hz = g_freq_hz;
                 int16_t d = sdiff16((uint16_t)(act.eff + CMD_QUIET), s16);
@@ -957,6 +982,7 @@ static void run_live_tx(void) {
                 printf("C applied freq_hz=%lu pwr=%d\n", (unsigned long)g_freq_hz, pwr);
                 ev_count++; host_status_publish();
             }
+            if (ok && act.flags != CMD_F_CALL) tx_prof_save_current();
             act_valid = false;
             uint64_t now = time_us_64();
             while (now + 150 > t) { t += SLOT_US; seq++; late++, tot_late++; }
@@ -1052,6 +1078,8 @@ static void run_live_tx(void) {
             vcmd_t a = {.id = 0, .flags = CMD_F_PWR, .hz = g_freq_hz, .pwr = pwr_out(pwr), .eff = s16};
             if (g_hop.n) { a.flags |= CMD_F_HOP; a.hn = g_hop.n; a.hstep = g_hop.step_khz; }
             vcmd_encode(pkt, s16, &a, true);
+            if (g_tx_prof_saved && g_tx_prof_hz == g_freq_hz && hop_same(&g_tx_prof_hop, &g_hop) && g_tx_prof_pwr == pwr)
+                pkt[PLAN_SAVED_BYTE] = 1;
             if (ann_left) ann_left--;
             last_plan_ann = seq;
         } else {

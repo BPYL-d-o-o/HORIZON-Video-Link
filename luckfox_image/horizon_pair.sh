@@ -72,7 +72,7 @@ save() {  # hz n step pwr [call]
     # restart and wait until hz_vtx reports the plan in use: its identity file (written anew at every start), then the
     # plan line among the latest log lines (the syslog rotates, so not by line number)
     rm -f /run/hz_vtx.id
-    sh "$dir/service.sh" restart >/dev/null 2>&1
+    HORIZON_OVERRIDE_RADIO_PROFILE=1 sh "$dir/service.sh" restart >/dev/null 2>&1
     i=0 applied=0
     while [ "$i" -lt 60 ]; do
         if [ -f /run/hz_vtx.id ] && cat /var/log/messages.0 /var/log/messages 2>/dev/null | tail -300 |
@@ -85,7 +85,7 @@ save() {  # hz n step pwr [call]
 who() {
     id=$(cat /run/hz_vtx.id 2>/dev/null)
     v() { echo "$id" | sed -n "s/^$1=//p"; }
-    echo "W board=dev-air host=$(sed -n 's/^Serial[[:space:]]*:[[:space:]]*//p' /proc/cpuinfo) hz_vtx=$(v hz_vtx_git) rp2354=$(v rp2350_git) fmt=$(v rp2350_format) image=$(sed -n 's/^image=//p' "$share/VERSION") boot=$(cat /run/horizon_boot 2>/dev/null || echo 0) up=$(cut -d. -f1 /proc/uptime)"
+    echo "W board=$(sed -n 's/^board=//p' "$share/VERSION" | grep . || echo dev-air) host=$(sed -n 's/^Serial[[:space:]]*:[[:space:]]*//p' /proc/cpuinfo) hz_vtx=$(v hz_vtx_git) rp2354=$(v rp2350_git) fmt=$(v rp2350_format) image=$(sed -n 's/^image=//p' "$share/VERSION") boot=$(cat /run/horizon_boot 2>/dev/null || echo 0) up=$(cut -d. -f1 /proc/uptime)"
 }
 
 spitest() {

@@ -869,14 +869,14 @@ impl Renderer {
                 for (id, name, kind) in [
                     (BTN_QUIT, "Quit (Q)", 0u8),
                     (BTN_VIDEO, "Video only (H)", 0),
-                    (BTN_SETTINGS, "Settings (S)", 0),
+                    (BTN_SETTINGS, "Settings (S)", 1),
                 ] {
                     right = draw_button(id, name, right, kind, self);
                 }
                 let recording = bar.rec.is_some();
                 draw_button(
                     BTN_REC,
-                    if recording { "Stop recording (R)" } else { "Record (R)" },
+                    if recording { "Stop recording (R)" } else { "Start recording (R)" },
                     right,
                     if recording { 2 } else { 0 },
                     self,
@@ -887,7 +887,7 @@ impl Renderer {
                     pad,
                     r2t,
                     r2b,
-                    if bar.warn { &warn } else { &grey },
+                    if bar.warn { &warn } else { &muted },
                 );
             }
             dc.EndDraw(None, None)?;

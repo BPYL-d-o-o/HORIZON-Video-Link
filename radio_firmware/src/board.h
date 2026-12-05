@@ -124,6 +124,9 @@
 #ifndef RADIO_TCXO_CTRL
 #define RADIO_TCXO_CTRL LR20XX_SYSTEM_TCXO_CTRL_1_8V
 #endif
+#ifndef PIN_LED_ON
+#define PIN_LED_ON      1   // the level that lights the status LED
+#endif
 #ifndef RADIO_BUSY_PULLUP
 #define RADIO_BUSY_PULLUP 0
 #endif

@@ -341,6 +341,7 @@ typedef struct {
     unsigned version, board, format;
     uint32_t commit;
     int dirty;
+    int saved_profile;
     uint8_t uid[8];
     char target[24];
     int radio;      /* -1 not reported (identity version 1), 0 not started yet, 1 running, 2 failing to start */
@@ -379,6 +380,7 @@ static inline int hz_link_whoami(hz_link_t *l, hz_who_t *w, double timeout_s) {
             w->version = f[2]; w->board = f[3]; w->format = f[4];
             w->commit = (uint32_t)f[5] | (uint32_t)f[6] << 8 | (uint32_t)f[7] << 16 | (uint32_t)f[8] << 24;
             w->dirty = f[9] & 1;
+            w->saved_profile = !!(f[9] & 8);
             memcpy(w->uid, f + 10, 8);
             w->radio = w->version >= 2 ? (int)(f[30] & 3u) : -1;
             w->radio_rc = w->version >= 2 ? (int)(f[30] >> 2) : 0;

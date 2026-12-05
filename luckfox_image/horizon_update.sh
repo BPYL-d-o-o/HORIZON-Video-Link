@@ -35,9 +35,13 @@ for f in share/VERSION share/hz_vtx share/rp2354.elf share/service.sh share/rp23
          share/horizon_update.sh etc/init.d/S99horizon_vtx etc/luckfox.cfg; do
     test -s "$work/$f" || fail "bundle: $f missing"
 done
+# a bundle for another board (Horizon Dev Air, micro-VTx) would put the wrong radio controller firmware on this one
+nb=$(sed -n 's/^board=//p' "$work/share/VERSION" | grep . || echo dev-air)
+ob=$(sed -n 's/^board=//p' "$share/VERSION" 2>/dev/null | grep . || echo dev-air)
+[ "$nb" = "$ob" ] || fail "bundle: it is for a $nb, this board is a $ob"
 new=$(sed -n 's/^image=//p' "$work/share/VERSION")
 old=$(sed -n 's/^image=//p' "$share/VERSION" 2>/dev/null)
-case "$new" in horizon-dev-air-*) ;; *) fail "bundle: not a Horizon Dev Air bundle (image=$new)" ;; esac
+case "$new" in horizon-dev-air-* | horizon-micro-vtx-*) ;; *) fail "bundle: not a Horizon Air bundle (image=$new)" ;; esac
 say "update $old -> $new"
 
 # 2. keep the installed files (without OpenOCD and the modules, which an update does not change), stop the transmitter

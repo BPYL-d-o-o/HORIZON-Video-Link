@@ -210,6 +210,8 @@ pub struct Summary {
     pub rssi_min: Option<f64>,
     pub frames: u64,
     pub lost: u64,
+    /// video packets rebuilt from parity (None: recorded before stats.csv had them)
+    pub rebuilt: Option<u64>,
 }
 
 fn dir_bytes(d: &Path) -> u64 {
@@ -243,6 +245,7 @@ pub fn summarize(dir: &Path, t: Option<&Table>) -> Summary {
         rssi_min: None,
         frames: 0,
         lost: 0,
+        rebuilt: None,
     };
     let Some(t) = t else { return s };
     let Some(time) = t.col("time") else { return s };
@@ -257,6 +260,7 @@ pub fn summarize(dir: &Path, t: Option<&Table>) -> Summary {
     }
     s.frames = tot("frames");
     s.lost = tot("blocks_lost");
+    s.rebuilt = t.col("fec_rebuilt").map(|_| tot("fec_rebuilt"));
     s.problems = problems(t).len();
     if let Some(mut r) = t
         .col("rssi_dbm")

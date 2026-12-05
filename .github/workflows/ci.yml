@@ -38,7 +38,7 @@ jobs:
       - name: Firmware files
         run: |
           mkdir -p firmware
-          for t in air_radio hat_tx hat_rx ground_unit; do cp "$RUNNER_TEMP/fw/$t.uf2" "$RUNNER_TEMP/fw/$t.bin" firmware/; done
+          for t in air_radio micro_vtx hat_tx hat_rx ground_unit micro_vrx; do cp "$RUNNER_TEMP/fw/$t.uf2" "$RUNNER_TEMP/fw/$t.bin" firmware/; done
       - uses: actions/upload-artifact@v4
         with:
           name: radio-firmware

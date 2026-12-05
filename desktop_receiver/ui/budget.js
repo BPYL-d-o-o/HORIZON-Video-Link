@@ -8,7 +8,7 @@ const LBF = [
     ['model', 'Model for the graph', '', '', LB.MODELS.map((m) => m[0])],
     ['exponent', 'Log-distance exponent n', '', '2 free space, 3 suburban, 4 indoors (log-distance model only).'],
   ]],
-  ['Transmitter and receiver', true, [
+  ['Transmitter and receiver', false, [
     ['tx_dbm', 'TX power', 'dBm', 'The radio chip: -9.5 to +22 dBm.'], ['pa_db', 'External amplifier', 'dB', '0 without one.'],
     ['tx_ant', 'Air unit antenna gain', 'dBi'], ['tx_cable', 'Air unit cable loss', 'dB'],
     ['rx_ant', 'Ground antenna gain', 'dBi'], ['rx_cable', 'Ground cable loss', 'dB'],
@@ -42,9 +42,11 @@ function lbLoad() {
   lbP = { ...LB.DEFAULTS, ...saved };
 }
 function lbBuildInputs() {
-  const box = $('lb-inputs'); box.innerHTML = '';
-  for (const [title, open, fields] of LBF) {
-    const d = document.createElement('details'); d.className = 'card'; d.open = open;
+  const box = $('lb-inputs');
+  const opened = Array.from(box.querySelectorAll('details'), (d) => d.open);
+  box.replaceChildren();
+  for (const [i, [title, open, fields]] of LBF.entries()) {
+    const d = document.createElement('details'); d.className = 'card'; d.open = opened[i] ?? open;
     d.innerHTML = '<summary><h2></h2></summary><div class="fields"></div>';
     d.querySelector('h2').textContent = title;
     const grid = d.querySelector('.fields');
@@ -84,12 +86,18 @@ $('lb-reset').addEventListener('click', () => {
   lbP = { ...LB.DEFAULTS };
   try { localStorage.removeItem('linkbudget'); } catch (_) {}
   lbBuildInputs(); drawBudget();
+  $('lb-status').textContent = 'Inputs reset to defaults.';
 });
 $('lb-current').addEventListener('click', () => {
-  const c = st && st.ground.cfg;
-  if (!c) { alert('No receiver: plug in the Ground to read its frequency and power.'); return; }
+  const c = st && confirmedPlan(st.ground);
+  if (!c) { $('lb-status').textContent = 'Connect the Ground to read its frequency and power.'; return; }
   lbP.freq_mhz = +(c.freq_hz / 1e6).toFixed(3); lbP.tx_dbm = c.pwr_dbm;
+  const rise = noiseRiseNow(); // the Ground's noise scan, above the target
+  if (rise != null) lbP.noise_rise = rise;
   lbSave(); lbBuildInputs(); drawBudget();
+  $('lb-status').textContent = rise == null
+    ? 'Imported frequency and power. No noise measurement is available yet.'
+    : 'Imported frequency, power, and measured noise.';
 });
 $('lb-copy').addEventListener('click', () => {
   const p = lbP, r = lbR;
@@ -102,10 +110,10 @@ $('lb-copy').addEventListener('click', () => {
     ...r.scenarios.map((x) => `  ${x.name.padEnd(32)} ${LB.dist(x.d)}${x.capped ? ' (radio horizon)' : ''}`),
     `At ${p.dist_km} km: received ${r.d_rx_dbm.toFixed(1)} dBm, SNR ${r.d_snr_db.toFixed(1)} dB, margin ${r.d_margin_db.toFixed(1)} dB`,
   ];
-  navigator.clipboard.writeText(lines.join('\n')).then(() => {
-    $('lb-copy').textContent = 'Copied ✓';
-    setTimeout(() => { $('lb-copy').textContent = 'Copy results'; }, 1500);
-  });
+  navigator.clipboard.writeText(lines.join('\n')).then(
+    () => { $('lb-status').textContent = 'Results copied to the clipboard.'; },
+    () => { $('lb-status').textContent = 'Could not copy results to the clipboard.'; },
+  );
 });
 const cvB = $('lb-canvas');
 cvB.addEventListener('mousemove', (e) => { lbHover = cvB._x ? cvB._x.inv(e.offsetX) : null; drawBudgetChart(); });

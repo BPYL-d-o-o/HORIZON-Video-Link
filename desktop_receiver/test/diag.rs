@@ -95,6 +95,11 @@ fn weak_and_keyframe() {
     d.lq_pct = Some(40.0);
     assert_eq!(title(&d), "LINK TOO WEAK");
     d.lq_pct = Some(99.0);
+    d.last_picture = 999.5;
+    assert!(diagnose(&d).is_none());
+    d.last_picture = 999.1;
+    assert!(diagnose(&d).is_none());
+    d.last_picture = 999.0;
     assert_eq!(title(&d), "WAITING FOR A KEYFRAME");
     d.last_video = 990.0;
     d.air = air(AIR_VIDEO, 0);

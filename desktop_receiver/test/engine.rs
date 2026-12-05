@@ -290,3 +290,37 @@ fn block_fec_stream_recovers_losses() {
     let (g, rec) = run(&plain, &mut |_, _| r6.below(10) == 0);
     assert!(g.aus.iter().all(|a| aus.contains(a)) && rec == 0 && g.lost > 0);
 }
+
+#[test]
+fn noise_line() {
+    let mut stream = Stream::default();
+    let mut idents = IdentAssembler::default();
+    let mut sink = Got::default();
+    let l = line(
+        "N 858000000 1000000 21 18 1 -181 9999 -170",
+        &mut stream,
+        &mut sink,
+        &mut idents,
+    );
+    let Line::Noise {
+        lo_hz,
+        step_hz,
+        n,
+        first,
+        flags,
+        dbm,
+    } = l
+    else {
+        panic!("not a noise line");
+    };
+    assert_eq!((lo_hz, step_hz, n, first, flags), (858_000_000, 1_000_000, 21, 18, 1));
+    assert_eq!(dbm, vec![Some(-90.5), None, Some(-85.0)]);
+    // more points than the sweep has: not taken
+    let l = line(
+        "N 858000000 1000000 2 1 0 -181 -180",
+        &mut stream,
+        &mut sink,
+        &mut idents,
+    );
+    assert!(matches!(l, Line::Other));
+}

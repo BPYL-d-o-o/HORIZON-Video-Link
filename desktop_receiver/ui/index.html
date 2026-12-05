@@ -6,9 +6,9 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<nav aria-label="Settings">
+<nav aria-label="Receiver pages">
   <div class="brand"><img src="img/horizon-star.svg" alt=""><img src="img/horizon-wordmark.svg" alt="Horizon" class="word"><button class="x" id="close" title="Close settings (S or Esc)" aria-label="Close settings">✕</button></div>
-  <a href="#live" data-page="live">Graphs</a>
+  <a href="#live" data-page="live" aria-current="page">Live graphs</a>
   <a href="#link" data-page="link">Settings</a>
   <a href="#recordings" data-page="recordings">Recordings</a>
   <a href="#flight" data-page="flight" id="nav-flight" hidden>Flight</a>
@@ -19,12 +19,12 @@
 
 <main id="page-live" class="page">
   <header>
-    <h1>Graphs</h1>
+    <h1>Live graphs</h1>
     <div class="tools">
       <div class="seg" id="live-range" role="group" aria-label="Time shown">
         <button data-s="120" class="on">2 min</button><button data-s="600">10 min</button><button data-s="3600">1 h</button><button data-s="0" title="Everything since the app started (the last 6 hours at most)">All</button>
       </div>
-      <button class="btn" data-graphs="live">Graphs…</button>
+      <button class="btn" data-graphs="live" aria-controls="graphs-pop" aria-expanded="false">Choose graphs…</button>
     </div>
   </header>
   <div class="tiles" id="live-tiles"></div>
@@ -43,11 +43,19 @@
       <div><span class="k">RECEIVER</span><span class="v small" id="lk-port">–</span></div>
     </div>
     <div class="muted small" id="lk-profile"></div>
+    <div class="muted small" id="lk-search" hidden></div>
     <div id="lk-problems" class="problems-list"></div>
   </section>
   <section class="card">
-    <div><h2>Change over the air</h2>
-      <p class="muted">Sent to the Air unit through the Ground. Lasts until either board restarts; to keep it, Pair both boards on the setup site.</p></div>
+    <div class="row spread noise-head"><h2>Noise</h2><span class="small muted">Last 30 s</span></div>
+    <figure class="chart noise"><canvas id="nz-canvas" role="img" aria-label="30-second median, fifth and 95th percentile noise by frequency"></canvas><div class="tip" id="nz-tip" hidden></div></figure>
+    <div class="small noise-legend"><span>Median</span><span>p5</span><span>p95</span><span id="nz-target" class="muted"></span></div>
+    <div id="nz-est" class="nz-est"></div>
+    <div class="small muted" id="nz-state"></div>
+  </section>
+  <section class="card">
+    <div><h2>Radio settings</h2>
+      <p class="muted" id="lk-edit-help">Connect the Ground to change the radio settings.</p></div>
     <div class="fields">
       <label title="at the LR2021 chip, −9.5 to 22 dBm in 0.5 dB steps; a module with an amplifier adds its gain. In the 2.4 GHz band it stays at −19.5 dBm.">LR2021 power (dBm)<input id="f-pwr" inputmode="decimal"></label>
       <label id="f-freq-l">Frequency (MHz)<input id="f-freq" inputmode="decimal"></label>
@@ -63,8 +71,8 @@
       <div class="small" id="f-hop-plan"></div>
     </div>
     <div class="row">
-      <button class="btn primary" id="lk-apply">Apply over the air</button>
-      <span class="muted small" id="lk-msg"></span>
+      <button class="btn primary" id="lk-apply" disabled>Save to both radios</button>
+      <span class="muted small" id="lk-msg" role="status"></span>
     </div>
   </section>
   <section class="card">
@@ -99,20 +107,25 @@
       <div class="row"><h2>Recording</h2><span class="rec mono" id="rec-chip" hidden><span class="recdot"></span><span id="rec-text"></span></span></div>
       <p class="muted">Every packet as received, with the link statistics: the video and the graphs on one timeline.</p>
     </div>
-    <button class="btn" id="rec-btn">Record (R)</button>
+    <div class="right"><button class="btn primary" id="rec-btn">Start recording (R)</button><span class="small" id="rec-status" role="status"></span></div>
   </section>
   <section class="card grow-card">
-    <div class="row spread">
-      <h2>Saved</h2>
-      <div class="row"><span class="mono small muted" id="out-dir"></span><button class="btn small" id="open-dir">Open folder</button><button class="btn small" id="change-dir">Change…</button><button class="btn small" id="open-other">Open other…</button></div>
+    <div class="row spread wrap">
+      <h2>Saved recordings</h2>
+      <button class="btn small" id="open-other">Open recording folder…</button>
     </div>
+    <div class="row wrap recording-folder">
+      <span class="mono small muted" id="out-dir"></span>
+      <button class="btn small" id="open-dir">Open folder</button>
+      <button class="btn small" id="change-dir">Change folder…</button>
+    </div>
+    <p class="small" id="saved-status" role="status"></p>
     <div class="scroll">
       <table>
         <thead><tr><th>STARTED</th><th>LENGTH</th><th>LINK</th><th>SIZE</th><th></th></tr></thead>
         <tbody id="sessions"></tbody>
       </table>
     </div>
-    <p class="muted small">Open shows the flight here and plays it in the viewer: the video with its graphs and problems on one timeline, from any moment. Export video… saves an .mp4 to share.</p>
   </section>
 </main>
 
@@ -120,40 +133,45 @@
   <header class="row">
     <a href="#recordings">← Recordings</a>
     <h1 id="fl-title">Flight</h1>
-    <span class="mono muted" id="fl-sub"></span>
     <span class="grow"></span>
-    <button class="btn" data-graphs="flight">Graphs…</button>
+    <button class="btn" data-graphs="flight" aria-controls="graphs-pop" aria-expanded="false">Choose graphs…</button>
   </header>
+  <div class="row wrap flight-controls">
+    <button class="btn primary" id="fl-play">Play in viewer</button>
+    <button class="btn" id="fl-live" disabled>Back to live</button>
+    <span class="small muted" id="fl-sub"></span>
+    <span class="small msg-bad" id="fl-action-status" role="status"></span>
+  </div>
   <div class="tiles small-tiles" id="fl-tiles"></div>
   <div class="flight-body">
     <figure class="card timeline"><canvas id="fl-canvas" aria-label="The flight's timeline"></canvas><div class="tip" id="fl-tip" hidden></div></figure>
     <aside>
       <section class="card">
-        <h2>Problems</h2>
-        <div id="fl-problems" class="problems"></div>
-      </section>
-      <section class="card">
         <h2>Export video</h2>
         <p class="muted small" id="fl-sel">Drag on the timeline to pick a part.</p>
         <button class="btn primary" id="fl-export-sel" disabled>Export selection…</button>
         <button class="btn" id="fl-export-all">Export whole flight…</button>
-        <p class="small" id="fl-export-msg"></p>
+        <p class="small" id="fl-export-msg" role="status"></p>
       </section>
-      <p class="muted small">Click the timeline or a problem: the viewer jumps there. Space in the viewer plays and pauses; Esc goes back to live.</p>
+      <section class="card">
+        <h2>Problems</h2>
+        <div id="fl-problems" class="problems"></div>
+      </section>
     </aside>
   </div>
 </main>
 
 <main id="page-budget" class="page" hidden>
   <header>
-    <div><h1>Link budget</h1><p class="muted small">Planning only: what range and picture to expect. Nothing here changes the link.</p></div>
+    <div><h1>Link budget</h1><p class="muted small">Estimate range and video bitrate for a radio setup.</p></div>
     <div class="tools">
-      <button class="btn" id="lb-current" title="Frequency and TX power from the Ground">Use current link</button>
-      <button class="btn" id="lb-reset">Reset</button>
+      <button class="btn primary" id="lb-current" title="Frequency, TX power and the measured noise (above the target) from the Ground">Use current link</button>
+      <button class="btn" id="lb-reset">Reset inputs</button>
       <button class="btn" id="lb-copy">Copy results</button>
     </div>
   </header>
   <div class="tiles" id="lb-tiles"></div>
+  <p class="small muted" id="lb-status" role="status"></p>
   <div id="lb-inputs" class="lb-inputs"></div>
   <figure class="card chart lb-chart">
     <figcaption><b>Received power over distance</b><span id="lb-legend"></span></figcaption>
