@@ -23,7 +23,9 @@ fn air(state: u8, error: u8) -> Option<(f64, AirStatus)> {
             since_video: Some(12),
             since_host: Some(7),
             error,
+            camera_rotation: None,
             up_s: 45,
+            fw_git: 0x8ea3a987,
         },
     ))
 }

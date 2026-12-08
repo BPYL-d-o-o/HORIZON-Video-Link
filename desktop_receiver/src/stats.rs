@@ -23,7 +23,7 @@ pub const STAT_FIELDS: &[(&str, &str, &str)] = &[
     ("decode_ms", "Decode time", "ms"),
     ("foff_hz", "Frequency offset", "Hz"),
     ("timing_us", "Packet timing error", "us"),
-    ("noise_scan_dbm", "Noise on the link's channels (scan)", "dBm"),
+    ("noise_scan_dbm", "Median noise level", "dBm"),
 ];
 /// Running totals, after the statistics in stats.csv.
 pub const TOTAL_FIELDS: &[&str] = &[
@@ -98,7 +98,8 @@ struct Pk {
 /// Collects events as they happen; sample() gives the window's statistics.
 pub struct Stats {
     pk: VecDeque<Pk>,
-    miss: VecDeque<(f64, bool)>, // (t, crc failure)
+    miss: VecDeque<f64>,
+    crc: VecDeque<f64>,
     blk: VecDeque<(f64, bool)>,  // (t, lost)
     rep: VecDeque<f64>,
     rebuilt: VecDeque<f64>,
@@ -128,6 +129,7 @@ impl Default for Stats {
         Stats {
             pk: VecDeque::new(),
             miss: VecDeque::new(),
+            crc: VecDeque::new(),
             blk: VecDeque::new(),
             rep: VecDeque::new(),
             rebuilt: VecDeque::new(),
@@ -160,9 +162,12 @@ impl Stats {
         });
     }
     /// a slot without a usable packet. (Its M line's channel RSSI is not noise: the transmitter was sending in it.)
-    pub fn missed(&mut self, t: f64, crc: bool) {
+    pub fn missed(&mut self, t: f64) {
         self.inc("misses", 1);
-        self.miss.push_back((t, crc));
+        self.miss.push_back(t);
+    }
+    pub fn crc_error(&mut self, t: f64) {
+        self.crc.push_back(t);
     }
     pub fn block(&mut self, t: f64, lost: bool) {
         self.inc(if lost { "blocks_lost" } else { "blocks_ok" }, 1);
@@ -213,8 +218,11 @@ impl Stats {
         while self.pk.front().is_some_and(|p| p.t < lim) {
             self.pk.pop_front();
         }
-        while self.miss.front().is_some_and(|m| m.0 < lim) {
+        while self.miss.front().is_some_and(|t| *t < lim) {
             self.miss.pop_front();
+        }
+        while self.crc.front().is_some_and(|t| *t < lim) {
+            self.crc.pop_front();
         }
         while self.blk.front().is_some_and(|b| b.0 < lim) {
             self.blk.pop_front();
@@ -262,7 +270,7 @@ impl Stats {
         set("data_pps", Some(pk.iter().filter(|p| !p.filler).count() as f64));
         set("filler_pps", Some(pk.iter().filter(|p| p.filler).count() as f64));
         set("miss_ps", Some(self.miss.len() as f64));
-        set("crc_ps", Some(self.miss.iter().filter(|m| m.1).count() as f64));
+        set("crc_ps", Some(self.crc.len() as f64));
         set("blocks_ok_ps", Some((nb - lost) as f64));
         set("blocks_lost_ps", Some(lost as f64));
         set(
@@ -310,7 +318,7 @@ mod tests {
         for i in 0..9 {
             s.packet(10.0 + i as f64 * 0.05, &r, false);
         }
-        s.missed(10.5, false);
+        s.missed(10.5);
         let x = s.sample(10.6);
         assert_eq!(x.get("lq_pct"), Some(90.0));
         assert_eq!(x.get("rssi_dbm"), Some(-80.0));

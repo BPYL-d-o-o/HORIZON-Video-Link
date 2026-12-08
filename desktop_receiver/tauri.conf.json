@@ -7,7 +7,7 @@
   "app": {
     "withGlobalTauri": true,
     "windows": [
-      { "visible": false, "title": "Horizon Receiver: Settings", "width": 1000, "height": 1200, "decorations": false, "skipTaskbar": true, "resizable": false, "shadow": false }
+      { "visible": false, "title": "Horizon Receiver: Settings", "width": 1000, "height": 1200, "decorations": false, "skipTaskbar": true, "resizable": false, "maximizable": false, "minimizable": false, "shadow": false }
     ]
   },
   "bundle": { "active": false, "icon": ["icons/icon.ico"] }

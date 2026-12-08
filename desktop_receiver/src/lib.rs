@@ -52,6 +52,7 @@ mod app {
     use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
     use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_ESCAPE, VK_LEFT, VK_RIGHT, VK_SPACE};
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW};
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     const GROUND_VID: u16 = 0x2E8A;
@@ -168,6 +169,8 @@ mod app {
         replaying: AtomicBool,
         replay: Mutex<Option<ReplayCtl>>,
         recorder: Mutex<Option<Recorder>>,
+        /// Record was pressed before the versions were known: it starts with them (start_pending_record)
+        rec_pending: AtomicBool,
         outbox: Mutex<Vec<String>>,
         render: Mutex<RenderInfo>,
         dec_tx: SyncSender<DecMsg>,
@@ -218,9 +221,8 @@ mod app {
                     .unwrap_or_default()
             })
             .clone();
-        if p.flip != 3 {
-            p.flip = 0;
-        }
+        // the camera orientation is set on the Air unit now (Pair): a flip saved by an older app is not applied
+        p.flip = 0;
         p
     }
     fn save_prefs(p: Prefs) {
@@ -367,6 +369,9 @@ mod app {
 
     /// Counts one parsed line into the statistics. `t`: unix time.
     fn count(live: &mut Live, what: &Line, t: f64) {
+        if what.crc_failed() {
+            live.stats.crc_error(t);
+        }
         match what {
             Line::Packet {
                 ok: true,
@@ -404,9 +409,9 @@ mod app {
                     live.link_since = t;
                 }
                 live.last_heard = t; // heard, too damaged to use: the link is there but weak
-                live.stats.missed(t, true)
+                live.stats.missed(t)
             }
-            Line::Miss { .. } => live.stats.missed(t, false),
+            Line::Miss { .. } => live.stats.missed(t),
             Line::Skip => live.stats.skipped(),
             Line::Cfg {
                 freq_hz,
@@ -690,6 +695,7 @@ mod app {
                             l.fec_recovered += 1;
                         }
                     }
+                    start_pending_record();
                     let showing_live = !sh.replaying.load(Ordering::Relaxed);
                     for (au, after_gap) in sink.aus.drain(..) {
                         if !showing_live {
@@ -778,14 +784,52 @@ mod app {
     fn toggle_record() {
         let sh = sh();
         let mut r = sh.recorder.lock().unwrap();
-        match r.take() {
-            Some(rec) => {
-                rec.stop();
-            }
-            None => match Recorder::start(&session::out_dir()) {
-                Ok(rec) => *r = Some(rec),
-                Err(e) => sh.live.lock().unwrap().error = format!("cannot record: {e}"),
-            },
+        if let Some(rec) = r.take() {
+            rec.stop();
+        } else if !sh.rec_pending.swap(false, Ordering::Relaxed) {
+            // armed: starts once the Ground and the Air unit have said which versions they run
+            sh.rec_pending.store(true, Ordering::Relaxed);
+            drop(r);
+            start_pending_record();
+        }
+        sh.bar_dirty.store(true, Ordering::Relaxed);
+    }
+
+    /// What a recording needs before it starts: the Ground's identity (W), a recent Air status (its version) and the
+    /// link's settings (C cfg).
+    fn versions(l: &Live) -> Option<session::Versions> {
+        let ground: std::collections::BTreeMap<String, String> = l.who.iter().cloned().collect();
+        ground.get("git")?;
+        let (t, a) = l.air?;
+        let c = l.cfg.as_ref()?;
+        (unix_now() - t < 10.0).then(|| session::Versions {
+            app: session::APP_VERSION.into(),
+            ground,
+            air_radio_git: format!("{:08x}", a.fw_git),
+            link: Some(session::LinkSettings {
+                freq_hz: c.freq_hz,
+                tx_pwr_dbm: c.pwr_dbm,
+                hop_channels: c.hop.map_or(0, |h| h.0),
+                hop_spacing_hz: c.hop.map_or(0, |h| h.1),
+            }),
+        })
+    }
+
+    fn start_pending_record() {
+        let sh = sh();
+        if !sh.rec_pending.load(Ordering::Relaxed) {
+            return;
+        }
+        let Some(v) = versions(&sh.live.lock().unwrap()) else {
+            return;
+        };
+        let mut r = sh.recorder.lock().unwrap();
+        if r.is_some() || !sh.rec_pending.swap(false, Ordering::Relaxed) {
+            return;
+        }
+        match Recorder::start(&session::out_dir(), &v) {
+            Ok(rec) => *r = Some(rec),
+            Err(e) => sh.live.lock().unwrap().error = format!("cannot record: {e}"),
         }
         sh.bar_dirty.store(true, Ordering::Relaxed);
     }
@@ -814,39 +858,78 @@ mod app {
             bottom: m.bottom,
         })
     }
-    fn place_panel() {
-        if let (Some(w), Some(r)) = (WINDOW.get(), panel_rect()) {
-            let _ = w.set_position(tauri::PhysicalPosition::new(r.left, r.top));
-            let _ = w.set_size(tauri::PhysicalSize::new(
-                (r.right - r.left) as u32,
-                (r.bottom - r.top) as u32,
-            ));
+    fn place_panel(w: &tauri::WebviewWindow) {
+        if let (Ok(h), Some(r)) = (w.hwnd(), panel_rect()) {
+            unsafe {
+                let _ = SetWindowPos(
+                    HWND(h.0 as _),
+                    None,
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        }
+    }
+    unsafe extern "system" fn panel_proc(
+        hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize,
+    ) -> LRESULT {
+        let result = unsafe { DefSubclassProc(hwnd, msg, wp, lp) };
+        if msg == WM_WINDOWPOSCHANGING && panel_open() {
+            if let Some(rect) = panel_rect() {
+                let pos = unsafe { &mut *(lp.0 as *mut WINDOWPOS) };
+                keep_panel_docked(pos, rect);
+            }
+        }
+        result
+    }
+    fn keep_panel_docked(pos: &mut WINDOWPOS, rect: RECT) {
+        // The sidebar follows the video monitor, even when the shell requests a snap layout.
+        if !pos.flags.contains(SWP_NOMOVE) {
+            pos.x = rect.left;
+            pos.y = rect.top;
+        }
+        if !pos.flags.contains(SWP_NOSIZE) {
+            pos.cx = rect.right - rect.left;
+            pos.cy = rect.bottom - rect.top;
         }
     }
     fn set_panel(open: bool) {
         let Some(w) = WINDOW.get() else { return };
         PANEL.store(open, Ordering::Relaxed);
         if open {
-            // owned by the video window: always above it (a click on the video must not bury it)
-            let video = VIDEO.load(Ordering::Relaxed);
-            if let (Ok(h), true) = (w.hwnd(), video != 0) {
-                unsafe {
-                    SetWindowLongPtrW(HWND(h.0 as _), GWLP_HWNDPARENT, video);
-                }
-            }
-            place_panel();
             set_bar(true);
-            let _ = w.show();
-            let _ = w.set_focus();
-        } else {
-            let _ = w.hide();
+        }
+        let panel = w.clone();
+        let _ = w.run_on_main_thread(move || {
+            if open != panel_open() {
+                return;
+            }
             let video = VIDEO.load(Ordering::Relaxed);
-            if video != 0 {
-                unsafe {
-                    let _ = PostMessageW(Some(HWND(video as _)), WM_APP_FOCUS, WPARAM(0), LPARAM(0));
+            if open {
+                // Ownership keeps the sidebar above the video and the dialog above both.
+                if let (Ok(h), true) = (panel.hwnd(), video != 0) {
+                    unsafe {
+                        SetWindowLongPtrW(HWND(h.0 as _), GWLP_HWNDPARENT, video);
+                    }
+                }
+                place_panel(&panel);
+                let _ = panel.show();
+                let _ = panel.set_focus();
+            } else {
+                let restore_focus = panel
+                    .hwnd()
+                    .is_ok_and(|h| unsafe { GetForegroundWindow() == HWND(h.0 as _) });
+                let _ = panel.hide();
+                if restore_focus && video != 0 {
+                    unsafe {
+                        let _ = PostMessageW(Some(HWND(video as _)), WM_APP_FOCUS, WPARAM(0), LPARAM(0));
+                    }
                 }
             }
-        }
+        });
         if let Some(sh) = SHARED.get() {
             sh.bar_dirty.store(true, Ordering::Relaxed);
             sh.cv.notify_all();
@@ -1068,6 +1151,10 @@ mod app {
         match msg {
             WM_KEYDOWN => {
                 let key = wp.0 as u16;
+                // H may have just moved focus here from Settings. Ignore its auto-repeat.
+                if key == b'H' as u16 && lp.0 & (1 << 30) != 0 {
+                    return LRESULT(0);
+                }
                 let rp = replaying();
                 if key == b'Q' as u16 {
                     quit_app();
@@ -1356,7 +1443,10 @@ mod app {
                     r = nr;
                 }
                 if panel_open() {
-                    place_panel();
+                    if let Some(w) = WINDOW.get() {
+                        let panel = w.clone();
+                        let _ = w.run_on_main_thread(move || place_panel(&panel));
+                    }
                 }
                 sh.bar_dirty.store(true, Ordering::Relaxed);
             }
@@ -1455,6 +1545,7 @@ mod app {
 
     #[derive(Serialize, Clone)]
     struct Ground {
+        camera_rotation: Option<u16>,
         port: String,
         error: String,
         who: Vec<(String, String)>,
@@ -1478,6 +1569,8 @@ mod app {
     struct AppState {
         ground: Ground,
         recording: Option<Recording>,
+        /// Record pressed, waiting for the versions (start_pending_record)
+        rec_pending: bool,
         replay: Option<replay::State>,
         out_dir: String,
         bar: bool,
@@ -1490,6 +1583,7 @@ mod app {
         let ground = {
             let l = sh.live.lock().unwrap();
             Ground {
+                camera_rotation: l.air.filter(|(t, _)| unix_now() - t < 5.0).and_then(|(_, a)| a.camera_rotation),
                 port: l.port.clone(),
                 error: l.error.clone(),
                 who: l.who.clone(),
@@ -1516,6 +1610,7 @@ mod app {
         AppState {
             ground,
             recording,
+            rec_pending: sh.rec_pending.load(Ordering::Relaxed),
             replay,
             out_dir: session::out_dir().to_string_lossy().into_owned(),
             bar: sh.bar_shown.load(Ordering::Relaxed),
@@ -1589,7 +1684,9 @@ mod app {
             rec: st
                 .recording
                 .as_ref()
-                .map(|r| format!("REC {}", mmss(unix_now() - r.started))),
+                .map(|r| format!("REC {}", mmss(unix_now() - r.started)))
+                .or_else(|| st.rec_pending.then(|| "REC WAITING FOR THE LINK".to_string())),
+            rec_waiting: st.recording.is_none() && st.rec_pending,
             replay: None,
         }
     }
@@ -1624,6 +1721,7 @@ mod app {
             detail,
             warn: !st.error.is_empty(),
             rec: None,
+            rec_waiting: false,
             replay: Some(ReplayBar {
                 title: r.title.clone(),
                 time: format!("{} / {}", mmss(st.pos - st.start), mmss(dur)),
@@ -1849,6 +1947,24 @@ mod app {
         sh().outbox.lock().unwrap().push(cmd);
     }
     #[tauri::command]
+    fn set_camera_orientation(degrees: u16) -> Result<(), String> {
+        if !matches!(degrees, 0 | 180) {
+            return Err("Choose 0 or 180 degrees.".into());
+        }
+        let live = sh().live.lock().unwrap();
+        if !live.cfg.as_ref().is_some_and(|c| c.locked) {
+            return Err("Connect to the Air unit first.".into());
+        }
+        if !live.profile.as_deref().is_some_and(|p| p.split_whitespace().any(|v| v == "camera=1"))
+            || !live.air.is_some_and(|(t, a)| unix_now() - t < 5.0 && a.camera_rotation.is_some())
+        {
+            return Err("Camera orientation is unavailable with this radio or firmware.".into());
+        }
+        drop(live);
+        send(format!("R {degrees}"));
+        Ok(())
+    }
+    #[tauri::command]
     fn set_power(dbm: f64) -> Result<(), String> {
         let half = (dbm * 2.0).round() as i32;
         if !(-19..=44).contains(&half) {
@@ -1954,20 +2070,47 @@ mod app {
         out_s
     }
     #[tauri::command]
-    fn open_folder(path: Option<String>) {
-        let p = path.unwrap_or_else(|| {
-            let d = session::out_dir();
-            let _ = std::fs::create_dir_all(&d);
-            d.to_string_lossy().into_owned()
-        });
-        let target = std::path::Path::new(&p);
-        let _ = if target.is_file() {
-            std::process::Command::new("explorer")
-                .arg(format!("/select,{p}"))
-                .spawn()
+    fn open_folder(window: tauri::WebviewWindow, path: Option<String>) -> Result<(), String> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        let target = if let Some(path) = path {
+            std::path::PathBuf::from(path)
         } else {
-            std::process::Command::new("explorer").arg(&p).spawn()
+            let d = session::out_dir();
+            std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+            d
         };
+        if !target.exists() {
+            return Err("The folder or file no longer exists.".into());
+        }
+        let owner = window.hwnd().map_err(|e| e.to_string())?;
+        let params;
+        let folder;
+        let (file, args) = if target.is_file() {
+            let mut select = std::ffi::OsString::from("/select,\"");
+            select.push(target.as_os_str());
+            select.push("\"");
+            params = select.encode_wide().chain(Some(0)).collect::<Vec<_>>();
+            (w!("explorer.exe"), PCWSTR(params.as_ptr()))
+        } else {
+            folder = target.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<_>>();
+            (PCWSTR(folder.as_ptr()), PCWSTR::null())
+        };
+        let result = unsafe {
+            let desktop = GetShellWindow();
+            let mut shell = 0;
+            GetWindowThreadProcessId(desktop, Some(&mut shell));
+            if shell != 0 {
+                let _ = AllowSetForegroundWindow(shell);
+            }
+            ShellExecuteW(
+                Some(HWND(owner.0 as _)), w!("open"), file, args, PCWSTR::null(), SW_SHOWNORMAL,
+            )
+        };
+        if result.0 as isize <= 32 {
+            return Err(format!("Windows could not open Explorer (code {}).", result.0 as isize));
+        }
+        Ok(())
     }
     #[tauri::command]
     fn toggle_bar() {
@@ -1990,14 +2133,8 @@ mod app {
     }
     /// Recordings, Change…: a folder picker; None = cancelled.
     #[tauri::command]
-    async fn choose_out_dir(app: tauri::AppHandle) -> Option<String> {
-        use tauri_plugin_dialog::DialogExt;
-        let dir = app
-            .dialog()
-            .file()
-            .set_directory(session::out_dir())
-            .blocking_pick_folder()?;
-        let dir = dir.into_path().ok()?.to_string_lossy().into_owned();
+    async fn choose_out_dir(window: tauri::WebviewWindow) -> Option<String> {
+        let dir = pick_recording_folder(&window, "Choose where to save recordings")?;
         let mut p = prefs();
         p.out_dir = Some(dir.clone());
         save_prefs(p);
@@ -2005,11 +2142,16 @@ mod app {
     }
     /// Recordings, Open other…: any session folder (packets.rxlog and/or stats.csv), e.g. one copied from another PC.
     #[tauri::command]
-    async fn pick_flight(app: tauri::AppHandle) -> Option<String> {
+    async fn pick_flight(window: tauri::WebviewWindow) -> Option<String> {
+        pick_recording_folder(&window, "Open recording folder")
+    }
+    fn pick_recording_folder(window: &tauri::WebviewWindow, title: &str) -> Option<String> {
         use tauri_plugin_dialog::DialogExt;
-        let dir = app
+        let dir = window
             .dialog()
             .file()
+            .set_parent(window)
+            .set_title(title)
             .set_directory(session::out_dir())
             .blocking_pick_folder()?;
         Some(dir.into_path().ok()?.to_string_lossy().into_owned())
@@ -2021,6 +2163,59 @@ mod app {
     #[tauri::command]
     fn quit() {
         quit_app();
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn crc_plot_counts_radio_reports_separately_from_missed_slots() {
+        struct Sink;
+        impl engine::StreamSink for Sink {
+            fn au(&mut self, _: Vec<u8>, _: bool) {}
+            fn source(&mut self, _: bool) {}
+            fn event(&mut self, _: String) {}
+        }
+
+        let mut live = Live::default();
+        let mut stream = engine::Stream::default();
+        let mut idents = engine::IdentAssembler::default();
+        for (t, text) in [(1.0, "M 1 0 C 9999"), (1.1, "M 2 0 T 9999")] {
+            let line = engine::line(text, &mut stream, &mut Sink, &mut idents);
+            count(&mut live, &line, t);
+        }
+        for (t, ok, crc_failed) in [(1.2, true, true), (1.3, false, false), (1.4, false, true)] {
+            count(
+                &mut live,
+                &Line::Packet {
+                    ok,
+                    crc_failed,
+                    repaired: ok,
+                    video: false,
+                    filler: false,
+                    radio: Default::default(),
+                    air: None,
+                    foreign: None,
+                },
+                t,
+            );
+        }
+        let sample = live.stats.sample(1.5);
+        assert_eq!(sample.get("crc_ps"), Some(3.0));
+        assert_eq!(sample.get("miss_ps"), Some(4.0));
+        assert_eq!(sample.get("pps"), Some(1.0));
+        assert_eq!(live.stats.sample(2.5).get("crc_ps"), Some(0.0));
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn shell_geometry_changes_keep_settings_docked() {
+        let dock = RECT { left: -1920, top: 108, right: -1020, bottom: 1080 };
+        let mut snap = WINDOWPOS { x: -960, y: 0, cx: 960, cy: 1040, ..Default::default() };
+        keep_panel_docked(&mut snap, dock);
+        assert_eq!((snap.x, snap.y, snap.cx, snap.cy), (-1920, 108, 900, 972));
+
+        let mut z_order_only = WINDOWPOS { flags: SWP_NOMOVE | SWP_NOSIZE, ..Default::default() };
+        keep_panel_docked(&mut z_order_only, dock);
+        assert_eq!((z_order_only.x, z_order_only.y, z_order_only.cx, z_order_only.cy), (0, 0, 0, 0));
     }
 
     #[cfg(test)]
@@ -2139,6 +2334,7 @@ mod app {
                 state,
                 history,
                 set_power,
+                set_camera_orientation,
                 set_hopping,
                 save_ground_plan,
                 record,
@@ -2158,6 +2354,9 @@ mod app {
             ])
             .setup(move |app| {
                 let win = app.get_webview_window("main").expect("settings window");
+                if let Ok(h) = win.hwnd() {
+                    unsafe { SetWindowSubclass(HWND(h.0 as _), Some(panel_proc), 1, 0).ok()? };
+                }
                 // closing the Settings window hides it; the app ends with Q or the bar's Quit
                 let w2 = win.clone();
                 win.on_window_event(move |e| {
@@ -2187,6 +2386,8 @@ mod app {
                     replaying: AtomicBool::new(false),
                     replay: Mutex::new(None),
                     recorder: Mutex::new(None),
+                    // --record: record from the start (once the versions are in)
+                    rec_pending: AtomicBool::new(std::env::args().any(|a| a == "--record")),
                     outbox: Mutex::new(Vec::new()),
                     render: Mutex::new(RenderInfo::default()),
                     dec_tx,

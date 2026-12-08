@@ -141,7 +141,7 @@ int radio_init(void) {
         lr20xx_system_get_errors(radio, &xerr);
         if (xerr & LR20XX_SYSTEM_ERRORS_HF_XOSC_START_MASK) {
             printf("radio: chip errors after calibration: 0x%04x (HF_XOSC_START: the TCXO did not start)\n", xerr);
-#if HZ_BOARD == HZ_BOARD_GROUND_UNIT
+#if HZ_BOARD == HZ_BOARD_GROUND_UNIT || HZ_BOARD == HZ_BOARD_XIAO
             return -RADIO_STEP_TCXO;
 #endif
         }

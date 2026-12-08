@@ -51,6 +51,18 @@ fn main() {
                 a.join(",")
             }
         });
+    // the app's own version (recorded in every session): HZ_APP_VERSION (the release build sets it), else the checkout's commit
+    let app = std::env::var("HZ_APP_VERSION")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let c = git(&["rev-parse", "--short=8", "HEAD"])?;
+            let dirty = git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
+            Some(if dirty { format!("{c}-dirty") } else { c })
+        })
+        .unwrap_or_else(|| "unknown".into());
+    println!("cargo:rustc-env=HZ_APP_VERSION={app}");
+    println!("cargo:rerun-if-env-changed=HZ_APP_VERSION");
     println!("cargo:rustc-env=HZ_GROUND_FW={fw}");
     println!("cargo:rerun-if-env-changed=HZ_GROUND_FW");
     println!("cargo:rerun-if-changed=../.git/logs/HEAD"); // every commit and checkout

@@ -2,6 +2,7 @@
 //!   packets.rxlog  every line from the Ground, "<unix time> <line>" (the video is in these packets: replay and export
 //!                  decode it again, with the same decoder as live)
 //!   stats.csv      the link statistics twice a second (stats.rs)
+//!   session.json   the versions it was recorded with (Versions): recording starts only once they are all known
 use crate::stats::{Sample, STAT_FIELDS};
 use serde::Serialize;
 use std::fs::File;
@@ -40,11 +41,47 @@ pub struct Recorder {
     pub bytes: u64,
 }
 
+/// This app's version: the commit it was built from (build.rs).
+pub const APP_VERSION: &str = env!("HZ_APP_VERSION");
+
+/// session.json: what the flight was recorded with.
+#[derive(Serialize, serde::Deserialize, Clone, Default)]
+pub struct Versions {
+    /// Horizon Receiver (this app)
+    pub app: String,
+    /// the Ground's "W" answer: fw, git, board, ...
+    pub ground: std::collections::BTreeMap<String, String>,
+    /// the Air radio firmware's commit, from its status packets ("00000000": firmware that does not report it)
+    pub air_radio_git: String,
+    /// how the transmitter was set when the recording started (the Ground's "C cfg"; packets.rxlog has every change)
+    #[serde(default)]
+    pub link: Option<LinkSettings>,
+}
+
+#[derive(Serialize, serde::Deserialize, Clone, Default)]
+pub struct LinkSettings {
+    /// the frequency, or the hopping plan's centre
+    pub freq_hz: u64,
+    /// the transmitter's power at the LR2021 (dBm)
+    pub tx_pwr_dbm: f32,
+    /// hopping: number of channels (0: a fixed frequency)
+    pub hop_channels: u32,
+    pub hop_spacing_hz: u64,
+}
+
+pub fn load_versions(dir: &Path) -> Option<Versions> {
+    serde_json::from_str(&std::fs::read_to_string(dir.join("session.json")).ok()?).ok()
+}
+
 impl Recorder {
-    pub fn start(base: &Path) -> std::io::Result<Recorder> {
+    pub fn start(base: &Path, versions: &Versions) -> std::io::Result<Recorder> {
         let name = chrono::Local::now().format("flight_%Y%m%d_%H%M%S").to_string();
         let dir = base.join(name);
         std::fs::create_dir_all(&dir)?;
+        std::fs::write(
+            dir.join("session.json"),
+            serde_json::to_string_pretty(versions).unwrap_or_default(),
+        )?;
         let raw = BufWriter::new(File::create(dir.join("packets.rxlog"))?);
         let mut stats = BufWriter::new(File::create(dir.join("stats.csv"))?);
         stats.write_all(Sample::csv_header().as_bytes())?;
@@ -302,6 +339,8 @@ pub fn list(base: &Path) -> Vec<Summary> {
 #[derive(Serialize)]
 pub struct Flight {
     pub summary: Summary,
+    /// None: recorded before session.json existed
+    pub versions: Option<Versions>,
     pub problems: Vec<Problem>,
     pub time: Vec<f64>,
     /// key -> values (null where empty), only the STAT_FIELDS columns the file has
@@ -326,6 +365,7 @@ pub fn load_flight(dir: &Path) -> Result<Flight, String> {
         .collect();
     Ok(Flight {
         summary: summarize(dir, Some(&t)),
+        versions: load_versions(dir),
         problems: problems(&t),
         time,
         series,

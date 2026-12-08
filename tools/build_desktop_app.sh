@@ -36,6 +36,8 @@ if [ -n "$last" ]; then
     fw="${fw#,}${fw:+,}$(echo "$last" | cut -c1-8)"
 fi
 export HZ_GROUND_FW=${fw:-unknown}
+# the app's own version, recorded in every session (the sources below come without .git): the release's VERSION
+export HZ_APP_VERSION=${3:-$(echo "$commit" | cut -c1-8)}
 
 # the sources from git, in place of the previous ones (Cargo's target folder is elsewhere and stays)
 src=$build/src

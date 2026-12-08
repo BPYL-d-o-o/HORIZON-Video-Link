@@ -5,6 +5,10 @@
 #   W                                   -> W board=dev-air host=<serial> hz_vtx=<git> rp2354=<git> fmt=4 image=<installed image>
 #                                          boot=<start number> up=<seconds since power-up>
 #   K                                   -> K profile freq_hz=<hz> hop=<n>,<spacing_hz> pwr=<half_dbm> call=<text> saved=0|1
+#                                          rot=0|180
+#   R 0|180                             camera orientation: 0 as this board is built, 180 turned round (camera mounted
+#                                          the other way up); saved in horizon_vtx.conf (--mirror --flip), applied at the
+#                                          transmitter's next start (Pair sends K right after it) -> R saved rot=<deg>
 #   K <hz> <n> <spacing_hz> <pwr_half_dbm> [callsign]
 #                                       saves it in horizon_vtx.conf (--freq --hop --tx-power --callsign), restarts the
 #                                       transmitter and waits until it runs on the plan:
@@ -37,7 +41,39 @@ profile() {
     saved=1; [ -n "$hz" ] || { saved=0; hz=$default_hz; }
     # (an older config's --hop n,spacing,dwell: the slots per channel are dropped, one packet per channel)
     hop=$(echo "${hop:-0,0}" | cut -d, -f1-2)
-    echo "K $1 freq_hz=$hz hop=$hop pwr=${pwr:-?} call=${call:--} saved=$saved"
+    echo "K $1 freq_hz=$hz hop=$hop pwr=${pwr:-?} call=${call:--} saved=$saved rot=$(rot)"
+}
+
+# hz_vtx's default sensor orientation (--mirror 1 --flip 1) is right for the boards as built; both 0 turns it round
+rot() {
+    case "$(cat "$dir/camera_rotation" 2>/dev/null)" in
+        1) echo 0; return ;;
+        2) echo 180; return ;;
+    esac
+    [ "$(opt --mirror)" = 0 ] && [ "$(opt --flip)" = 0 ] && echo 180 || echo 0
+}
+
+set_rot() {
+    case "$1" in 0|180) ;; *) echo "C fail rot (0 or 180)"; return ;; esac
+    keep=$(args | awk '{ out = ""; for (i = 1; i <= NF; i++) { if ($i == "--mirror" || $i == "--flip") { i++; continue } out = out (out == "" ? "" : " ") $i } print out }')
+    new=$keep
+    [ "$1" = 180 ] && new="$keep --mirror 0 --flip 0"
+    new=$(echo "$new" | sed 's/^ *//')
+    if grep -q '^HZ_ARGS=' "$conf" 2>/dev/null; then
+        sed "s|^HZ_ARGS=.*|HZ_ARGS=\"$new\"|" "$conf" >"$conf.new"
+    else
+        { cat "$conf" 2>/dev/null; echo "HZ_ARGS=\"$new\""; } >"$conf.new"
+    fi
+    mv "$conf.new" "$conf" && sync
+    logger -t horizon_pair "saved: HZ_ARGS=\"$new\""
+    # The desktop app uses this same saved value; the config flags also work on older camera hosts.
+    if [ "$1" = 180 ]; then orientation=2; else orientation=1; fi
+    if ! { printf '%s\n' "$orientation" > "$dir/camera_rotation.new" &&
+        mv "$dir/camera_rotation.new" "$dir/camera_rotation"; }; then
+        echo "C fail saving camera orientation"; return
+    fi
+    sync
+    echo "R saved rot=$(rot)"
 }
 
 save() {  # hz n step pwr [call]
@@ -130,6 +166,7 @@ handle() {
     case "${1:-}" in
     W) who ;;
     K) shift; if [ $# = 0 ]; then profile profile; else save "$@"; fi ;;
+    R) set_rot "${2:-}" ;;
     S) sh "$share/horizon_check.sh" ;;   # self-check: CHECK lines, then CHECK result=...
     T) spitest ;;
     U) shift; update "$@" ;;

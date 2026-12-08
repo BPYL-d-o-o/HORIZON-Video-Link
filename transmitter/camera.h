@@ -34,6 +34,9 @@ int camera_open(camera_t *c, const opts_t *o, unsigned kbps, int *fail);
  * 1 = *stop was set; -1 = error */
 int camera_grab(camera_t *c, volatile sig_atomic_t *stop, uint64_t *pts, uint64_t *drained);
 void camera_drop(camera_t *c);
+#ifndef HZ_PI
+int camera_set_orientation(camera_t *c, int rotate);
+#endif
 /* 0 = *au / *len hold the access unit (release it with camera_done); -1 = error. *enc_ms: time in the encoder. */
 int camera_encode(camera_t *c, const uint8_t **au, size_t *len, double *enc_ms);
 void camera_done(camera_t *c);

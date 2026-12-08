@@ -13,7 +13,7 @@
     ['block_loss_pct', 'Video packet loss (1 s)', '%'], ['repaired_ps', 'Damaged packets repaired (in-packet RS)', '/s'], ['fec_rebuilt_ps', 'Video packets rebuilt from parity', '/s'], ['fps', 'Decoded frame rate', 'fps'],
     ['video_kbps', 'Video bitrate', 'kbit/s'], ['decode_ms', 'Decode time', 'ms'],
     ['foff_hz', 'Frequency offset', 'Hz'], ['timing_us', 'Packet timing error', 'us'],
-    ['noise_scan_dbm', "Noise on the link's channels (scan)", 'dBm'],
+    ['noise_scan_dbm', 'Median noise level', 'dBm'],
   ].map(([key, label, unit]) => ({ key, label, unit }));
   const TOTALS = 14;
   // a deterministic wobble, and a dip every few minutes
@@ -49,11 +49,12 @@
     const problems = [{ start: s.start + 4, end: s.start + 14, text: 'link down to 70 %, 27 video packets lost' }];
     return { summary: s, problems: problems.slice(0, s.problems), time, series: series.filter((x) => x[1].some((v) => v != null)) };
   }
+  let cameraRotation = 0;
   function state() {
     const t = now();
     return {
-      ground: { port: 'COM8', error: '', who: [['board', 'hat'], ['git', 'e7e9218e'], ['fmt', '4']], cfg: { freq_hz: 868000000, pwr_dbm: -9.5, locked: true, hop: null },
-        profile: 'K profile freq_hz=868000000 hop=0,0,0 pwr=-19 saved=1', ident: [t - 95, 'N0CALL'], status: '',
+      ground: { camera_rotation: cameraRotation, port: 'COM8', error: '', who: [['board', 'hat'], ['git', 'e7e9218e'], ['fmt', '4']], cfg: { freq_hz: 868000000, pwr_dbm: -9.5, locked: true, hop: null },
+        profile: 'K profile freq_hz=868000000 hop=0,0,0 pwr=-19 saved=1 persistent=1 camera=1', ident: [t - 95, 'N0CALL'], status: '',
         noise: { lo_hz: 858000000, step_hz: 1000000, auto: true, full: false, updated: t - 0.4,
           dbm: Array.from({ length: 21 }, (_, i) => -107 + wave(t + i * 7, 1, 3) + (i === 6 ? 5 : i === 10 ? 3 : 0)),
           p5: Array.from({ length: 21 }, (_, i) => -111 + wave(t + i * 7, 1, 3) + (i === 6 ? 5 : i === 10 ? 3 : 0)),
@@ -64,13 +65,14 @@
     };
   }
   const handlers = {
+    set_camera_orientation: ({ degrees }) => { cameraRotation = degrees; },
     fields: () => FIELDS, state, history: ({ since }) => { const out = []; for (let t = Math.max(start, since + 0.5); t < now(); t += 0.5) out.push(sampleAt(t)); return out; },
     sessions: () => sessions, open_flight: ({ dir }) => { const f = flight(dir); replay = { dir, name: f.summary.name, start: f.summary.start, end: f.summary.start + f.summary.duration, pos: f.summary.start + 30, playing: true, speed: 1, ended: false, error: '' }; return f; },
     replay_control: ({ action, value }) => { if (replay && action === 'seek') replay.pos = value;
       if (replay && action === 'play') replay.playing = true;
       if (replay && action === 'pause') replay.playing = false;
       if (action === 'live') replay = null; },
-    get_prefs: () => prefs, set_prefs: ({ p }) => { prefs = p; }, export_video: ({ dir }) => dir + '\\video.mp4', choose_out_dir: () => null, pick_flight: () => null,
+    get_prefs: () => prefs, set_prefs: ({ p }) => { prefs = p; }, export_video: ({ dir }) => dir + '\\video.mp4', open_folder: () => {}, choose_out_dir: () => null, pick_flight: () => null,
   };
   const listeners = {};
   window.__TAURI__ = {

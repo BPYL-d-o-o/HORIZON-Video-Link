@@ -105,7 +105,16 @@ static void usage(void) {
         "  --fps F            encoded frame rate (default 30; the camera runs free, the newest frame is taken)\n"
         "  --cam-fps F        sensor mode (default: auto, the fastest = freshest frames)\n"
         "  --kbps K           video bitrate (default: --util x link capacity)  --util U (default 1.0)\n"
+#ifndef HZ_PI
+        "  --columns W,N      column refresh instead of keyframes: one W-pixel column (multiple of 16) coded intra\n"
+        "                     every N frames, left to right; only the first picture is a keyframe (default 16,3: a\n"
+        "                     3.6 s sweep at 576x320. No keyframe stalls the queue; a receiver that joins late sees a\n"
+        "                     usable picture after ~6 s). --columns off = a keyframe every --keyint frames instead\n"
+        "  --column-qp Q      QP of the refreshed column (default 48)\n"
+        "  --keyint N         with --columns off: IDR period in encoded frames (default 60 = 2 s at 30 fps)\n"
+#else
         "  --keyint N         IDR period in encoded frames (default 60 = 2 s at 30 fps)\n"
+#endif
         "  --header-every S   VPS/SPS/PPS are repeated in front of a picture once per S seconds (default 2.0; at once\n"
         "                     when they change), so a receiver that starts late can begin decoding\n"
         "  --max-backlog B    skip a camera frame while more than B bytes wait in the sender (default 940)\n"
@@ -145,18 +154,19 @@ static int parse(int argc, char **argv, opts_t *o) {
     *o = (opts_t){.spi_dev = "/dev/spidev0.0", .spi_hz = HZ_SPI_HZ_MAX, .spi_mode = 0, .width = 576,
                   .height = 320, .fps = 30, .util = 1.0, .keyint = 60, .header_every = 2.0, .low = 0,
                   .lead_ms = 4.0, .max_backlog = 4 * HZ_SHARD,
-                  .fec_k = 8, .fec_m = 4, .fec_d = 1, .prio = 20, .min_qp = 10, .max_qp = 51, .min_iqp = 44, .max_iqp = 44, .iq_dir = "/oem/usr/share/iqfiles",
+                  .fec_k = 8, .fec_m = 4, .fec_d = 1, .prio = 20, .min_qp = 10, .max_qp = 51, .min_iqp = 44, .max_iqp = 44, .col_w = 16, .col_every = 3, .col_qp = 48, .iq_dir = "/oem/usr/share/iqfiles",
                   .mirror = 1, .flip = 1, .tx_power = HZ_NO_PWR, .ctl = "/run/hz_vtx.ctl", .preset = "superfast", .x265_extra = ""};
 #ifdef HZ_PI
     /* the Pi's defaults; the service's control FIFO comes from its environment (pi_image/horizon_vtx.service) */
     o->spi_hz = 4000000; o->spi_mode = 0; o->width = 288; o->height = 160; o->keyint = 120; o->util = 0.85;
     o->header_every = 1.0;
+    o->col_w = 0;  /* x265 has its own intra refresh (--keyint) */
     o->ctl = getenv("HORIZON_VTX_CTL") ? getenv("HORIZON_VTX_CTL") : "/tmp/horizon_vtx.ctl";
 #endif
     enum { O_SPIDEV = 1000, O_SPIHZ, O_SPIMODE, O_W, O_H, O_FPS, O_CAMFPS, O_KBPS, O_UTIL, O_KEYINT, O_HDR,
            O_BACKLOG, O_LOW, O_LEAD, O_STAMP, O_MINQP, O_MAXQP, O_MINIQP, O_MAXIQP, O_PRIO, O_FRAMES,
            O_IQ, O_MIRROR, O_FLIP, O_HELP, O_TXPWR, O_CTL, O_CALL, O_VERSION, O_FREQ, O_HOP, O_FEC,
-           O_PRESET, O_X265, O_SOURCE, O_LINK };
+           O_PRESET, O_X265, O_SOURCE, O_LINK, O_COLUMNS, O_COLQP };
     static const struct option lo[] = {
         {"spi-dev", 1, 0, O_SPIDEV}, {"spi-hz", 1, 0, O_SPIHZ}, {"spi-mode", 1, 0, O_SPIMODE}, {"width", 1, 0, O_W}, {"height", 1, 0, O_H}, {"fps", 1, 0, O_FPS}, {"cam-fps", 1, 0, O_CAMFPS},
         {"kbps", 1, 0, O_KBPS}, {"util", 1, 0, O_UTIL}, {"keyint", 1, 0, O_KEYINT}, {"header-every", 1, 0, O_HDR},
@@ -169,6 +179,7 @@ static int parse(int argc, char **argv, opts_t *o) {
         {"version", 0, 0, O_VERSION}, {"freq", 1, 0, O_FREQ}, {"hop", 1, 0, O_HOP},
         {"fec", 1, 0, O_FEC}, {"preset", 1, 0, O_PRESET}, {"x265-extra", 1, 0, O_X265}, {"source", 1, 0, O_SOURCE},
         {"link", 1, 0, O_LINK}, {"refresh", 1, 0, O_KEYINT},
+        {"columns", 1, 0, O_COLUMNS}, {"column-qp", 1, 0, O_COLQP},
         {0, 0, 0, 0}};
     int c;
     while ((c = getopt_long(argc, argv, "", lo, NULL)) != -1) {
@@ -192,6 +203,11 @@ static int parse(int argc, char **argv, opts_t *o) {
         case O_MAXQP: o->max_qp = strtoul(optarg, NULL, 10); break;
         case O_MINIQP: o->min_iqp = strtoul(optarg, NULL, 10); break;
         case O_MAXIQP: o->max_iqp = strtoul(optarg, NULL, 10); break;
+        case O_COLUMNS:  /* "", "0" or "off" = off */
+            if (!optarg[0] || !strcmp(optarg, "0") || !strcmp(optarg, "off")) { o->col_w = 0; break; }
+            if (sscanf(optarg, "%u,%u", &o->col_w, &o->col_every) != 2) o->col_w = 9999;
+            break;
+        case O_COLQP: o->col_qp = strtoul(optarg, NULL, 10); break;
         case O_PRIO: o->prio = atoi(optarg); break;
         case O_FRAMES: o->frames = strtoul(optarg, NULL, 10); break;
         case O_IQ: o->iq_dir = optarg; break;
@@ -244,6 +260,12 @@ static int parse(int argc, char **argv, opts_t *o) {
         bad = "--hop (N 2..128, SPACING_HZ in kHz steps; needs --freq)";
     else if (o->fec_k && (o->fec_k > 16 || o->fec_m < 1 || o->fec_m > 16 || o->fec_d < 1 || o->fec_d > 8))
         bad = "--fec (K,M[,D] with 1 <= K, M <= 16, 1 <= D <= 8)";
+#ifdef HZ_PI
+    else if (o->col_w) bad = "--columns (Luckfox only: on the Pi, --keyint is the x265 intra-refresh period)";
+#endif
+    else if (o->col_w && (o->col_w % 16 || o->col_w > o->width || o->col_every < 1 || o->col_every > 60))
+        bad = "--columns (W,N: W a multiple of 16 up to --width, N 1..60)";
+    else if (o->col_qp > 51) bad = "--column-qp (0..51)";
     if (bad) { fprintf(stderr, "hz: invalid %s\n", bad); return -1; }
     return 0;
 }
@@ -305,9 +327,45 @@ static void *ctl_thread(void *arg) {
     return NULL;
 }
 
+#ifndef HZ_PI
+static unsigned camera_orientation_on_disk(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    unsigned value = 0;
+    if (fscanf(f, "%u", &value) != 1 || value < 1 || value > 2) value = 0;
+    fclose(f);
+    return value;
+}
+
+static int save_camera_orientation(const char *path, unsigned value) {
+    char tmp[256];
+    if (snprintf(tmp, sizeof tmp, "%s.XXXXXX", path) >= (int)sizeof tmp) return -1;
+    int fd = mkstemp(tmp);
+    if (fd < 0) return -1;
+    const char data[] = {(char)('0' + value), '\n'};
+    bool ok = write(fd, data, sizeof data) == sizeof data && fsync(fd) == 0;
+    if (close(fd) != 0) ok = false;
+    if (ok && rename(tmp, path) == 0) {
+        sync();
+        return 0;
+    }
+    unlink(tmp);
+    return -1;
+}
+#endif
+
 int main(int argc, char **argv) {
     opts_t o;
     if (parse(argc, argv, &o)) return 2;
+#ifndef HZ_PI
+    const char *orientation_path = getenv("HORIZON_CAMERA_ROTATION_FILE");
+    unsigned orientation = 0;
+    if (orientation_path && *orientation_path) {
+        orientation = camera_orientation_on_disk(orientation_path);
+        if (orientation) o.mirror = o.flip = orientation == 1;
+        else if (o.mirror == o.flip) orientation = o.mirror ? 1 : 2;
+    }
+#endif
     setvbuf(stdout, NULL, _IOLBF, 0);
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
@@ -429,7 +487,7 @@ int main(int argc, char **argv) {
     printf("hz: %s, link %.1f kbit/s (slot %.2f ms%s, %s), video %u kbit/s, %ux%u <=%.1f fps, %s %u, "
            "max backlog %u B%s\n", o.spi_dev, cap_bps / 1000, slot_s * 1000,
            slot_known ? "" : ", assumed", fec_txt, kbps, o.width, o.height, o.fps,
-           "keyint", o.keyint, o.max_backlog,
+           o.col_w ? "column refresh, frames per column" : "keyint", o.col_w ? o.col_every : o.keyint, o.max_backlog,
            o.stamp ? ", stamped" : "");
     if (have_link) printf("hz: RP2350 reports freq_hz=%u pwr=%d (half dBm)\n", link.freq_hz, link.pwr);
 
@@ -447,7 +505,28 @@ int main(int argc, char **argv) {
     unsigned nstat = 0;
     air_err = HZ_AIR_ERR_OTHER;  /* running: a later failure is no start-up stage */
     printf("hz: running\n");
+#ifndef HZ_PI
+    double next_camera_report = 0;
+#endif
     while (!g_stop) {
+#ifndef HZ_PI
+        if (orientation && hz_now() >= next_camera_report) {
+            next_camera_report = hz_now() + 0.25;
+            pthread_mutex_lock(&link.lock);
+            unsigned requested = link.camera_request;
+            pthread_mutex_unlock(&link.lock);
+            if (requested >= 1 && requested <= 2 && requested != orientation) {
+                unsigned previous = orientation;
+                if (camera_set_orientation(&cam, requested == 2) == 0) {
+                    if (save_camera_orientation(orientation_path, requested) == 0) orientation = requested;
+                    else if (camera_set_orientation(&cam, previous == 2) != 0) goto done;
+                }
+                printf("hz: camera orientation %u degrees%s\n", orientation == 2 ? 180 : 0,
+                       orientation == requested ? " saved" : " (could not save request)");
+            }
+            hz_link_report_camera(&link, orientation, requested);
+        }
+#endif
         uint64_t pts;
         rc = camera_grab(&cam, &g_stop, &pts, &drained);
         if (rc == 1) break;  /* a stop request interrupted the wait: normal exit */

@@ -53,6 +53,8 @@ pub struct Bar {
     pub detail: String,
     pub warn: bool,
     pub rec: Option<String>,
+    /// Record pressed, waiting for the versions: rec is the waiting chip
+    pub rec_waiting: bool,
     pub replay: Option<ReplayBar>,
 }
 #[derive(Clone, Default)]
@@ -876,7 +878,13 @@ impl Renderer {
                 let recording = bar.rec.is_some();
                 draw_button(
                     BTN_REC,
-                    if recording { "Stop recording (R)" } else { "Start recording (R)" },
+                    if bar.rec_waiting {
+                        "Cancel recording (R)"
+                    } else if recording {
+                        "Stop recording (R)"
+                    } else {
+                        "Start recording (R)"
+                    },
                     right,
                     if recording { 2 } else { 0 },
                     self,

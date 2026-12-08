@@ -25,9 +25,16 @@ typedef struct {
     VIDEO_FRAME_INFO_S frame;       /* the grabbed frame */
     VENC_STREAM_S stream;           /* and its encoded access unit */
     VENC_PACK_S pack;
+    unsigned width, height, col_w, col_every, col_qp, frames;  /* column refresh (col_w 0 = off) */
+    int col_set;                    /* the refresh ROI is enabled in the encoder */
 } lf_t;
 
 #define CHECK(call) do { int rc_ = (call); if (rc_) { fprintf(stderr, "hz: ERROR %s = %#x\n", #call, rc_); return -1; } } while (0)
+
+int camera_set_orientation(camera_t *cam, int rotate) {
+    lf_t *c = cam->impl;
+    return rk_aiq_uapi2_setMirrorFlip(c->aiq, !rotate, !rotate, 3);
+}
 
 static double now_s(void) {
     struct timespec ts;
@@ -69,8 +76,8 @@ static int open_encoder(lf_t *c, const opts_t *o, unsigned kbps) {
     ea.stVencAttr.u32BufSize = o->width * o->height * 3 / 2;
     unsigned fps_i = (unsigned)(o->fps + 0.5);
     ea.stRcAttr.enRcMode = VENC_RC_MODE_H265CBR;
-    /* keyframe-free refresh: GOP 0 = no periodic keyframe (documented range 1..65536) */
-    ea.stRcAttr.stH265Cbr.u32Gop = o->keyint;
+    /* column refresh: GOP 0 = no periodic keyframe (documented range 1..65536) */
+    ea.stRcAttr.stH265Cbr.u32Gop = o->col_w ? 0 : o->keyint;
     ea.stRcAttr.stH265Cbr.u32BitRate = kbps;
     ea.stRcAttr.stH265Cbr.u32StatTime = 1;
     ea.stRcAttr.stH265Cbr.u32SrcFrameRateNum = fps_i; ea.stRcAttr.stH265Cbr.u32SrcFrameRateDen = 1;
@@ -90,7 +97,42 @@ static int open_encoder(lf_t *c, const opts_t *o, unsigned kbps) {
     printf("hz: encoder CBR, QP P %u..%u, keyframes %u..%u, no re-encoding\n", rp.stParamH265.u32MinQp,
            rp.stParamH265.u32MaxQp, rp.stParamH265.u32MinIQp, rp.stParamH265.u32MaxIQp);
     CHECK(RK_MPI_VENC_SetRcParam(0, &rp));
-    return set_coding_tools();
+    if (set_coding_tools()) return -1;
+    if (o->col_w) {
+        /* Requested so that intra blocks do not predict from damaged inter neighbours; the RV1103 accepts the call,
+         * but the stream may still carry constrained_intra_pred_flag=0, so a sweep need not clear all damage. */
+        VENC_H265_PU_S pu;
+        memset(&pu, 0, sizeof pu);
+        int rc = RK_MPI_VENC_GetH265PredUnit(0, &pu);
+        if (!rc) { pu.constrained_intra_pred_flag = 1; rc = RK_MPI_VENC_SetH265PredUnit(0, &pu); }
+        printf("hz: column refresh %u px every %u frames (sweep %.1f s), column QP %u, constrained intra %s\n",
+               o->col_w, o->col_every, (double)((o->width + o->col_w - 1) / o->col_w) * o->col_every / o->fps,
+               o->col_qp, rc ? "refused" : "requested");
+    }
+    return 0;
+}
+
+/* The next picture's refresh column: an intra ROI on every col_every-th picture, off in between. */
+static int set_column(lf_t *c) {
+    unsigned n = c->frames++;
+    int on = n % c->col_every == 0;
+    if (!on && !c->col_set) return 0;
+    VENC_ROI_ATTR_S roi;
+    memset(&roi, 0, sizeof roi);
+    roi.u32Index = 0;
+    roi.bEnable = on ? RK_TRUE : RK_FALSE;
+    roi.bIntra = RK_TRUE;
+    roi.bAbsQp = RK_TRUE;
+    roi.s32Qp = (RK_S32)c->col_qp;
+    unsigned cols = (c->width + c->col_w - 1) / c->col_w, x = (n / c->col_every) % cols * c->col_w;
+    roi.stRect.s32X = (RK_S32)x;
+    roi.stRect.s32Y = 0;
+    roi.stRect.u32Width = x + c->col_w < c->width ? c->col_w : c->width - x;
+    roi.stRect.u32Height = c->height;
+    int rc = RK_MPI_VENC_SetRoiAttr(0, &roi);
+    if (rc) { fprintf(stderr, "hz: ERROR RK_MPI_VENC_SetRoiAttr = %#x\n", rc); return -1; }
+    c->col_set = on;
+    return 0;
 }
 
 int camera_open(camera_t *cam, const opts_t *o, unsigned kbps, int *fail) {
@@ -159,6 +201,9 @@ int camera_open(camera_t *cam, const opts_t *o, unsigned kbps, int *fail) {
     }
 
     *fail = CAM_FAIL_ENCODER;
+    c->width = o->width; c->height = o->height;
+    c->col_w = o->col_w; c->col_every = o->col_every; c->col_qp = o->col_qp;
+    cam->refresh = o->col_w != 0;
     if (open_encoder(c, o, kbps)) return -1;
     VENC_RECV_PIC_PARAM_S recv;
     memset(&recv, 0, sizeof recv);
@@ -196,6 +241,7 @@ int camera_encode(camera_t *cam, const uint8_t **au, size_t *len, double *enc_ms
     VIDEO_FRAME_INFO_S *frame = &c->frame;
     int rc;
     double te = now_s();
+    if (c->col_w && set_column(c)) { RK_MPI_VI_ReleaseChnFrame(0, 0, frame); return -1; }
     rc = RK_MPI_VENC_SendFrame(0, frame, 2000);
     RK_MPI_VI_ReleaseChnFrame(0, 0, frame);
     if (rc) { fprintf(stderr, "hz: ERROR RK_MPI_VENC_SendFrame = %#x\n", rc); return -1; }

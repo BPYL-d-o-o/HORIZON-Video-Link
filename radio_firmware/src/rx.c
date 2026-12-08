@@ -111,9 +111,9 @@ static void prof_load(void) {
 }
 static void prof_print(const char* what) {
     const hop_t* h = g_prof_saved ? &g_prof_hop : &g_hop;
-    c_msg("K %s freq_hz=%lu hop=%u,%lu pwr=%d saved=%d link=%u persistent=1\n", what,
+    c_msg("K %s freq_hz=%lu hop=%u,%lu pwr=%d saved=%d link=%u persistent=1 camera=%u\n", what,
           (unsigned long)(g_prof_saved ? g_prof_hz : g_freq_hz), h->n,
-          (unsigned long)h->step_khz * 1000u, g_prof_saved ? g_prof_pwr : g_pwr, g_prof_saved, g_link);
+          (unsigned long)h->step_khz * 1000u, g_prof_saved ? g_prof_pwr : g_pwr, g_prof_saved, g_link, (unsigned)!HZ_RX_ONLY);
 }
 
 static bool prof_store(uint32_t hz, const hop_t* hop, int8_t pwr, uint16_t link) {
@@ -177,9 +177,9 @@ static void host_command(char* line) {
     // Receive-only board (board.h): no uplink. P and I always need one; F and H need one while there is a link (without
     // a link they retune this receiver only, as below). Changes are made on the transmitter side; this receiver follows
     // what the transmitter announces (power, hop plan).
-    if (c == 'P' || c == 'I' || ((c == 'F' || c == 'H') && g_locked)) {
+    if (c == 'P' || c == 'I' || c == 'R' || ((c == 'F' || c == 'H') && g_locked)) {
         c_msg("C fail receive-only board: no uplink (change it on the transmitter; %s)\n",
-              c == 'P' || c == 'I' ? "this receiver follows its announcements" : "L / H work here without a link");
+              c == 'P' || c == 'I' || c == 'R' ? "this receiver follows its announcements" : "L / H work here without a link");
         return;
     }
 #endif
@@ -199,7 +199,17 @@ static void host_command(char* line) {
         rx_queue_call_part();
         return;
     }
-    if (c == 'H') {
+    if (c == 'R') {
+        long degrees;
+        char extra;
+        if (sscanf(line + 1, "%ld %c", &degrees, &extra) != 1 || (degrees != 0 && degrees != 180)) {
+            c_msg("C fail camera orientation (0 or 180)\n"); return;
+        }
+        if (!g_locked) { c_msg("C fail nolink\n"); return; }
+        if (rq.state != RQ_IDLE) { c_msg("C busy\n"); return; }
+        rq.c = (vcmd_t){.flags = CMD_F_CAMERA, .pwr = degrees == 180 ? 2 : 1};
+        rq.tries = 0;
+    } else if (c == 'H') {
         uint32_t hz; hop_t h;
         if (!hop_parse(line + 1, &hz, &h)) {
             c_msg("C fail hop (H <centre_hz> <n 0|2..%u> <spacing_hz, kHz steps>, channels %lu..%lu Hz)\n",
@@ -269,6 +279,14 @@ static void host_poll(void) {
     }
 }
 
+static bool rx_set_packet_length(uint8_t len) {
+    lr20xx_system_stat1_t status;
+    // The SPI HAL reports that the write was sent. Check whether the LR2021 accepted it.
+    return radio_set_payload_len(len) &&
+           lr20xx_system_get_status(radio, &status, NULL, NULL) == LR20XX_STATUS_OK &&
+           status.command_status == LR20XX_SYSTEM_CMD_STATUS_OK;
+}
+
 // Sends the pending command in command slot `seq`, whose video packet would end at `end`.
 static bool rx_send_cmd(uint64_t end, uint16_t seq) {
 #if HZ_RX_ONLY
@@ -287,7 +305,7 @@ static bool rx_send_cmd(uint64_t end, uint16_t seq) {
     lr20xx_system_set_fs_mode(radio);
     if (g_hop.n) radio_set_freq(chan_hz(seq));  // the TX listens on this slot's hop channel
     lr20xx_system_clear_irq_status(radio, LR20XX_SYSTEM_IRQ_ALL_MASK);
-    radio_set_payload_len(CMD_LEN);
+    if (!rx_set_packet_length(CMD_LEN)) return false;
     lr20xx_radio_fifo_clear_tx(radio);
     lr20xx_radio_fifo_write_tx(radio, p, CMD_LEN);
     while (time_us_64() < start) tight_loop_contents();
@@ -298,7 +316,6 @@ static bool rx_send_cmd(uint64_t end, uint16_t seq) {
         if (radio_hal_irq_pin()) { irq = radio_hal_read_clear_irq_fast(); break; }
         if (time_us_32() - t0 > AIR_US + 5000) { lr20xx_system_get_and_clear_irq_status(radio, &irq); break; }
     }
-    radio_set_payload_len(PAYLOAD_LEN);
     if (!(irq & LR20XX_SYSTEM_IRQ_TX_DONE)) { recover(); return false; }
     rq.state = RQ_SENT; rq.sent_seq = seq; rq.tries++;
     if (rq.c.flags & (CMD_F_FREQ | CMD_F_HOP)) g_alt_hz = rq.c.hz;  // if only the ACKs get lost, searching still finds the TX
@@ -367,6 +384,10 @@ static uint16_t rx_apply(uint16_t n16) {
         if (++g_up_part < g_up_n) { c_msg("C applied call part %u/%u\n", g_up_part, g_up_n); rx_queue_call_part(); }
         else { c_msg("C applied call (%u parts): the transmitter stored the callsign\n", g_up_n); g_up_n = 0; }
         return 0;
+    }
+    if (rq.c.flags == CMD_F_CAMERA) {
+        rq.state = RQ_IDLE;
+        return 0;  // the camera host confirms completion in Air status
     }
     g_save_profile = false;
     if (rq.c.flags & CMD_F_PWR) g_pwr = rq.c.pwr;
@@ -653,6 +674,9 @@ static void run_rx(void) {
         const uint32_t f_start = g_freq_hz;
         const hop_t h_start = g_hop;
         recover();
+        // A command slot uses a 16-byte implicit LoRa packet. Acquire only with the video format restored.
+        bool video_format_ready = rx_set_packet_length(PAYLOAD_LEN);
+        uint32_t format_attempt = time_us_32();
         lr20xx_system_set_fs_mode(radio);
         radio_set_freq(g_freq_hz);  // the centre (fixed: the frequency)
         uint32_t base_seq = 0;
@@ -676,6 +700,21 @@ static void run_rx(void) {
                 lr20xx_system_set_fs_mode(radio);
                 radio_set_freq(g_freq_hz);
                 armed = false;
+            }
+            if (!video_format_ready) {
+                const uint32_t now = time_us_32();
+                if (now - format_attempt >= SCAN_DWELL_US) {
+                    format_attempt = now;
+                    lr20xx_system_set_standby_mode(radio, LR20XX_SYSTEM_STANDBY_MODE_XOSC);
+                    video_format_ready = rx_set_packet_length(PAYLOAD_LEN);
+                    if (video_format_ready) radio_set_freq(g_freq_hz);
+                    else c_msg("C radio rejected video packet format; searching\n");
+                }
+                if (!video_format_ready) {
+                    flush_out();
+                    report(false);
+                    continue;
+                }
             }
             if (!armed) {
                 lr20xx_system_set_fs_mode(radio);
@@ -787,12 +826,15 @@ static void run_rx(void) {
                 rx_armed = false;
                 if (g_hop.n) last_hz = 0;  // a command goes out on this slot's channel: retune for the next window
                 bool sent = rq.state == RQ_WAIT && rx_send_cmd(end, n16);  // first: the command must start within ~0.3 ms
+                bool listen_ident = false;
                 if (!sent) {  // listen for the TX's identification (a 16-byte packet IDENT_DELAY_US into the slot)
                     if (g_hop.n) radio_set_freq(chan_hz(n16));
-                    radio_set_payload_len(CMD_LEN);
-                    lr20xx_radio_fifo_clear_rx(radio);
-                    lr20xx_system_clear_irq_status(radio, LR20XX_SYSTEM_IRQ_ALL_MASK);
-                    lr20xx_radio_common_set_rx_with_timeout_in_rtc_step(radio, 0);
+                    listen_ident = rx_set_packet_length(CMD_LEN);
+                    if (listen_ident) {
+                        lr20xx_radio_fifo_clear_rx(radio);
+                        lr20xx_system_clear_irq_status(radio, LR20XX_SYSTEM_IRQ_ALL_MASK);
+                        lr20xx_radio_common_set_rx_with_timeout_in_rtc_step(radio, 0);
+                    }
                 }
                 if (pend_kind) {
                     if (pend_kind == 'P') queue_packet(pend_seq, pend_mode, pend_dt, pend_pre, pend_p);
@@ -802,7 +844,7 @@ static void run_rx(void) {
                 }
                 flush_out();
                 report(true);
-                if (!sent) {
+                if (listen_ident) {
                     // the ident ends ~3.2 ms into the slot; give up at 6 ms (the next packet starts at the slot's end)
                     uint64_t until = end - AIR_US + 6000u;
                     bool got = false;
@@ -827,7 +869,12 @@ static void run_rx(void) {
                     lr20xx_system_set_fs_mode(radio);
                     lr20xx_radio_fifo_clear_rx(radio);
                     lr20xx_system_clear_irq_status(radio, LR20XX_SYSTEM_IRQ_ALL_MASK);
-                    radio_set_payload_len(PAYLOAD_LEN);
+                }
+                if (!rx_set_packet_length(PAYLOAD_LEN)) {
+                    c_msg("C radio rejected video packet format; searching\n");
+                    break;
+                }
+                if (!sent) {
                     // the rest of the silent slot, up to 1 ms before the next window opens
                     if (nz.on) { nz_run(end + SLOT_US - AIR_US - RX_PRE_US - 1000u, NZ_SETTLE_US, NZ_READS, 0); last_hz = 0; }
                     flush_out();

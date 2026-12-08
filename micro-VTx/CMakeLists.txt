@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.13)
 # micro-VTx: the Horizon transmitter firmware (radio_firmware/src, the same code as air_radio / hat_tx) built for the
 # micro-VTx's RP2354A (2 MB in-package flash): LR2021 on the Horizon HAT's GPIOs, the Luckfox Pico Mini (RV1103) as the
 # host on a PIO SPI slave (mode 0). The RP2354A has no USB on this board: the RV1103 flashes it over SWD
-# (micro-VTx/install.sh flash). Pins: radio_firmware/src/board.h, HZ_BOARD 5.
+# (luckfox_image/rp2354_update.sh, at boot when the firmware changed). Pins: radio_firmware/src/board.h, HZ_BOARD 5.
 #
 #   cmake -S micro-VTx -B micro-VTx/build -G Ninja -DCMAKE_BUILD_TYPE=Release && ninja -C micro-VTx/build
 #   -> micro-VTx/build/micro_vtx.elf (.bin, .uf2)
@@ -35,7 +35,7 @@ if(HZ_FREQ_HZ)
 endif()
 
 # Boot TX power (0.5 dBm units, -19..44). Default -19 = -9.5 dBm, the LR2021 minimum, as the Air: the board is powered
-# over the Luckfox's USB port. Raise it at run time (micro-VTx/install.sh power, service.sh power, hz_vtx --tx-power),
+# over the Luckfox's USB port. Raise it at run time (the setup site's Pair page, service.sh power, hz_vtx --tx-power),
 # or build with e.g. -DHZ_MICRO_VTX_TX_POWER=44 for a supply that carries the PA current.
 set(HZ_MICRO_VTX_TX_POWER -19 CACHE STRING "micro_vtx boot TX power, 0.5 dBm units (-19..44)")
 

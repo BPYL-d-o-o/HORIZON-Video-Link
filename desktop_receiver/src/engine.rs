@@ -348,6 +348,9 @@ pub struct AirStatus {
     pub error: u8,
     /// seconds since the Air's radio started
     pub up_s: u32,
+    /// the Air radio firmware's commit (its first 8 hex digits; 0: firmware that did not report it)
+    pub fw_git: u32,
+    pub camera_rotation: Option<u16>,
 }
 pub const AIR_VIDEO: u8 = 1;
 pub const AIR_NO_VIDEO: u8 = 2;
@@ -371,6 +374,12 @@ pub fn air_status(e: &[u8]) -> Option<AirStatus> {
         since_host: age(u16_at(9)),
         error: e[11],
         up_s: u32::from_le_bytes([e[12], e[13], e[14], e[15]]),
+        fw_git: u32::from_le_bytes([e[16], e[17], e[18], e[19]]),
+        camera_rotation: match e.get(23..25) {
+            Some([1, 0x5b]) => Some(0),
+            Some([2, 0x58]) => Some(180),
+            _ => None,
+        },
     })
 }
 pub fn check_entry(e: &[u8], link: u16) -> bool {
@@ -780,6 +789,7 @@ pub enum Line {
     /// a slot without a packet; noise = channel RSSI measured in it (dBm)
     Miss {
         noise: Option<f32>,
+        crc_failed: bool, // the Ground marked the slot C
     },
     /// the receiver's configuration (once a second)
     /// hop: (channels, spacing in Hz), one packet per channel
@@ -808,6 +818,12 @@ pub enum Line {
         dbm: Vec<Option<f32>>,
     },
     Other,
+}
+
+impl Line {
+    pub fn crc_failed(&self) -> bool {
+        matches!(self, Self::Packet { crc_failed: true, .. } | Self::Miss { crc_failed: true, .. })
+    }
 }
 
 /// Parses one receiver line and drives the stream. `idents` collects the callsign's parts ("I" lines).
@@ -903,7 +919,7 @@ pub fn line(text: &str, stream: &mut Stream, sink: &mut dyn StreamSink, idents: 
             .and_then(|v| v.parse::<f32>().ok())
             .filter(|v| *v != 9999.0)
             .map(|v| v / 2.0);
-        return Line::Miss { noise };
+        return Line::Miss { noise, crc_failed: p.get(3) == Some(&"C") };
     }
     if let Some(rest) = text.strip_prefix("C cfg ") {
         let mut freq_hz = 0;

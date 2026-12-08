@@ -1,12 +1,12 @@
 # micro-VTx
 
-The Horizon transmitter on the **micro-VTx** board: a Luckfox Pico Mini (RV1103, stock Luckfox Buildroot on SPI NAND)
+The Horizon transmitter on the **micro-VTx** board: a Luckfox Pico Mini (RV1103, Luckfox Buildroot on SPI NAND)
 with a camera, an RP2354A radio controller and an LR2021. Everything is this tree's own code, unchanged:
 `hz_vtx` (`transmitter/`, the Luckfox camera and hardware H.265 encoder), the transmitter firmware
 (`radio_firmware/src`, the same code as `air_radio`) and the Luckfox service scripts (`luckfox_image/`). Same radio
 settings, slots, block FEC and over-the-air format as the Horizon Dev Air (`format/README.md`).
 
-**From a blank board:** see [BRINGUP.md](BRINGUP.md).
+**From a blank board:** see [BRINGUP.md](BRINGUP.md). The NAND image (build, scan, flash): [NAND.md](NAND.md).
 
 ## Hardware
 
@@ -43,30 +43,12 @@ Boot TX power: -19 (-9.5 dBm, the LR2021 minimum), because the board is powered 
 `-DHZ_MICRO_VTX_TX_POWER=44` for a supply that carries the PA current, or change it at run time (below). Boot frequency:
 915 MHz (set in `micro-VTx/CMakeLists.txt`; `-DHZ_FREQ_HZ=...` for another). Transmitter and receiver must agree.
 
-## Install (over adb)
+## Flash and update
 
-```sh
-sh micro-VTx/install.sh            # install, back up + flash the RP2354A over SWD, start, verify
-sh micro-VTx/install.sh flash      # flash the RP2354A again
-sh micro-VTx/install.sh status
-```
-
-The script header lists every change it makes on the board. In short:
-
-- Another transmitter stack started by `/etc/init.d/S99horizon` is stopped and its autostart turned off (renamed
-  `off.S99horizon`). An existing `/userdata/horizon_vtx` from elsewhere is kept as `/userdata/horizon_vtx.prev`.
-- The programs go into `/usr/share/horizon`, and `/etc/init.d/S99horizon_vtx` starts the service at boot.
-  `luckfox_image/rp2354_update.sh` re-flashes the RP2354A at boot only if the installed firmware changed.
-- The SWD flash needs an armhf OpenOCD with RP2350 support: `OPENOCD=<dir>` (as `luckfox_image/build_image.sh`), or
-  the one already on the board in `/opt/openocd`.
-- Before the first flash, the RP2354A's whole 2 MB flash is saved on the computer (`BACKUP_DIR`, default
-  `~/micro-vtx-backup`). It goes in 8 parts because the RV1103 has only ~33 MB of RAM.
-
-On the board: `sh /userdata/horizon_vtx/service.sh status|id|log|power`. Settings: `/userdata/horizon_vtx/horizon_vtx.conf`.
-
-- **TX power:** `service.sh power 20` (0.5 dBm units, -19..44), or `power 44 save` to keep it. A receive-only micro-VRx
-  cannot change it over the air. It shows the announced value.
-- **Callsign:** add `--callsign <text>` to `HZ_ARGS`. Without one it identifies as the N0CALL debugging default.
+A board gets Horizon once, by flashing the NAND image over USB ([NAND.md](NAND.md), or the setup site's *Flash over
+USB*). After that the setup site updates it over USB serial (*Already set up*), and the radio settings stay.
+`luckfox_image/rp2354_update.sh` re-flashes the RP2354A over SWD at boot whenever the installed firmware changed.
+Callsign, frequency, power, hopping and camera orientation are set on the setup site's Pair page.
 
 ## Bench result (2026-12-04)
 

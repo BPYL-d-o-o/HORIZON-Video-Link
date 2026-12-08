@@ -121,7 +121,7 @@ run)
     [ -w "$governor" ] && echo performance >"$governor"
     while :; do
         # shellcheck disable=SC2086
-        HORIZON_PREFER_RADIO_PROFILE=1 "$dir/hz_vtx" $HZ_ARGS 2>&1 | logger -t horizon_vtx &
+        HORIZON_PREFER_RADIO_PROFILE=1 HORIZON_CAMERA_ROTATION_FILE="$dir/camera_rotation" "$dir/hz_vtx" $HZ_ARGS 2>&1 | logger -t horizon_vtx &
         child=$!   # (the logger; it ends when hz_vtx ends)
         unset HORIZON_OVERRIDE_RADIO_PROFILE  # an explicit pairing affects only this start
         wait "$child"

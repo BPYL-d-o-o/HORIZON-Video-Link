@@ -43,9 +43,9 @@ echo "EVENT firmware git=$ver"
 export HZ_FW_GIT=$ver  # for the configure and for CMake's automatic re-configure during the build
 cmake -S "$src/radio_firmware" -B "$build/fw" -DCMAKE_BUILD_TYPE=Release >"$build/fw.log" 2>&1 ||
     logfail "$build/fw.log" "firmware: cmake configure"
-cmake --build "$build/fw" -j"$(nproc)" --target air_radio micro_vtx hat_rx ground_unit micro_vrx hat_tx >>"$build/fw.log" 2>&1 ||
+cmake --build "$build/fw" -j"$(nproc)" --target air_radio micro_vtx hat_rx ground_unit micro_vrx xiao_rx hat_tx >>"$build/fw.log" 2>&1 ||
     logfail "$build/fw.log" "firmware: build"
-for t in air_radio micro_vtx hat_rx ground_unit micro_vrx hat_tx; do
+for t in air_radio micro_vtx hat_rx ground_unit micro_vrx xiao_rx hat_tx; do
     strings "$build/fw/$t.elf" | grep -qx "$ver" || fail "firmware: $t.elf does not carry git=$ver"
 done
 
@@ -87,7 +87,7 @@ if [ -n "${LUCKFOX_SDK_NAND:-}" ] && [ -f "$LUCKFOX_SDK_NAND/.BoardConfig.mk" ];
         logfail "$build/image-micro-vtx-nand.log" "micro-VTx NAND image"
 fi
 cp "$build/fw/hat_rx.uf2" "$build/fw/hat_rx.elf" "$build/fw/ground_unit.uf2" "$build/fw/ground_unit.elf" \
-   "$build/fw/micro_vrx.uf2" "$build/fw/micro_vrx.elf" \
+   "$build/fw/micro_vrx.uf2" "$build/fw/micro_vrx.elf" "$build/fw/xiao_rx.uf2" "$build/fw/xiao_rx.elf" \
    "$build/fw/hat_tx.uf2" "$build/fw/hat_tx.elf" "$out.tmp/"
 echo "$INPUTS" >"$out.tmp/inputs"
 rm -rf "$out"
@@ -95,5 +95,5 @@ mv "$out.tmp" "$out"
 mkdir -p "$IMAGES/inputs"
 echo "$ver" >"$IMAGES/inputs/$INPUTS"
 ln -sfn "$ver" "$IMAGES/latest"
-echo "EVENT release $out: $(sed -n 's/^{"file": "\([^"]*\)".*/\1/p' "$out/manifest.json"), micro-vtx/horizon-micro-vtx-$ver.img.xz, hat_rx.uf2, ground_unit.uf2, micro_vrx.uf2, hat_tx.uf2 ($(( $(date +%s) - t0 )) s)"
+echo "EVENT release $out: $(sed -n 's/^{"file": "\([^"]*\)".*/\1/p' "$out/manifest.json"), micro-vtx/horizon-micro-vtx-$ver.img.xz, hat_rx.uf2, ground_unit.uf2, micro_vrx.uf2, xiao_rx.uf2, hat_tx.uf2 ($(( $(date +%s) - t0 )) s)"
 echo "RESULT PASS"

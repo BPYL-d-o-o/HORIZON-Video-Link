@@ -96,6 +96,7 @@ static inline int64_t hop_hz(uint32_t centre, const hop_t* h, unsigned k) {
 #define CMD_F_PWR    2u
 #define CMD_F_HOP    4u          // frequency-hopping plan (hz = centre); n = 0 means fixed frequency
 #define PLAN_SAVED_BYTE 19u      // id 0 announcement: 1 when the advertised plan and power are saved
+#define CMD_F_CAMERA 16u        // pwr field: 1 = as built, 2 = rotated 180 degrees
 #define CMD_F_CALL   8u          // one 7-byte part of the callsign blob
 #define PLAN_ANN_SLOTS 144u      // hopping TX: plan announcement on the centre channel (takes a video slot)
 #define VFREQ_MIN_HZ 150000000u  // LR2021 sub-GHz (LF) path
@@ -137,6 +138,7 @@ static inline int16_t sdiff16(uint16_t a, uint16_t b) { return (int16_t)(uint16_
 #define HOST_CALL_SYNC  0x1Du    // host -> TX: A5 1D n blob[n] xor(n, blob) ^ 0x5A    set the callsign (n = 0: none)
 #define HOST_IDENT_SYNC 0x1Eu    // host -> TX: A5 1E m ~m   m = 1: identify now, 2: identify, then stop transmitting
 #define HOST_WHO_SYNC   0x1Fu    // host -> TX: A5 1F 01 FE  send the identity frame for WHO_FRAME_US
+#define HOST_CAMERA_SYNC 0x1Au  // A5 1A applied handled xor(applied, handled)^5A
 #define HOST_STAT_SYNC  0x1Bu    // host -> TX: A5 1B code ~code   host error (Air status byte 11) until its next video record
 #define HOST_PLAN_SYNC  0x1Cu    // host -> TX: A5 1C hz[4] n step_khz[2] xor   frequency / hop plan (n = 0: fixed),
                                  // applied like a TX-side "H": announced ahead, so receivers switch in the same slot
@@ -153,6 +155,7 @@ static inline int16_t sdiff16(uint16_t a, uint16_t b) { return (int16_t)(uint16_
 //         12..15 s since the radio started (u32 LE)   16..19 firmware commit (u32 LE, its first 8 hex digits)
 //         20     xor(entry 3..19) ^ 0x5A
 //         21..22 the link ID (LE): receivers ignore another system's status
+//         23     camera orientation (0 unavailable, 1 as mounted, 2 rotated); 24 = byte 23 xor 0x5A
 #define AIR_ST_VIDEO    1u
 #define AIR_ST_NO_VIDEO 2u
 #define AIR_ST_SILENT   3u

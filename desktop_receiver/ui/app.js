@@ -6,11 +6,13 @@ const invoke = (cmd, args) => T.core.invoke(cmd, args);
 const $ = (id) => document.getElementById(id);
 const C = { accent: '#8fc6e5', grid: '#2a3f4d', axis: '#7f95a2', ink: '#f7f9f8', warn: '#f2b84b', bad: '#ff8a7e', sel: 'rgba(143,198,229,0.12)', probBand: 'rgba(242,184,75,0.10)' };
 const MONO = '11px "Cascadia Mono", Consolas, monospace';
-// not offered as graphs: the delay to the screen means nothing to a pilot, and the link latency needs a stamped stream
-const HIDDEN = new Set(['display_ms', 'latency_ms']); // columns of recordings made before they were removed
+// Keep these fields in recordings and summaries while leaving them out of the graph picker.
+const HIDDEN = new Set(['display_ms', 'latency_ms', 'rssi_dbm', 'pps']);
+const MEDIAN_NOISE = 'noise_scan_dbm';
+const LIVE_NOISE = { key: 'live_noise_level', label: 'Live noise level', unit: 'by frequency' };
 const DEFAULTS = {
-  live: ['rssi_dbm', 'snr_db', 'lq_pct', 'fps', 'video_kbps', 'blocks_lost_ps'],
-  flight: ['rssi_dbm', 'snr_db', 'lq_pct', 'blocks_lost_ps', 'fps', 'video_kbps'],
+  live: ['snr_db', 'lq_pct', 'fps', 'video_kbps', 'blocks_lost_ps'],
+  flight: ['snr_db', 'lq_pct', 'blocks_lost_ps', 'fps', 'video_kbps'],
 };
 
 let FIELDS = [];             // [{key,label,unit}] in Sample.values order
@@ -30,9 +32,12 @@ const clock = (t, sec = false) => new Date(t * 1000).toLocaleTimeString([], { ho
 const day = (t) => new Date(t * 1000).toLocaleDateString([], { day: 'numeric', month: 'short' });
 const bytes = (b) => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' kB';
 const decimals = (unit) => ({ dB: 1, '%': 0, dBm: 0, ms: 1, '/s': 1 }[unit] ?? 0);
-const fmtField = (f, v) => v == null ? '–' : `${fmtNum(v, decimals(f.unit))} ${f.unit}`;
+const fmtField = (f, v) => v == null ? '–' : `${fmtNum(v, f.key === MEDIAN_NOISE ? 1 : decimals(f.unit))} ${f.unit}`;
 function chosen(page) {
-  try { const v = JSON.parse(localStorage.getItem('graphs.' + page)); if (Array.isArray(v)) return v.filter((k) => k in FIDX); } catch (_) {}
+  try {
+    const v = JSON.parse(localStorage.getItem('graphs.' + page));
+    if (Array.isArray(v)) return v.filter(k => !HIDDEN.has(k) && (Object.hasOwn(FIDX, k) || (page === 'flight' && k === LIVE_NOISE.key)));
+  } catch (_) {}
   return DEFAULTS[page].filter((k) => k in FIDX);
 }
 function setChosen(page, keys) { try { localStorage.setItem('graphs.' + page, JSON.stringify(keys)); } catch (_) {} }
@@ -105,7 +110,7 @@ function tipAt(tip, box, px, py, html) {
 }
 
 // ---- pages
-const pages = ['live', 'link', 'recordings', 'flight', 'budget'];
+const pages = ['live', 'link', 'recordings', 'flight'];
 function show() {
   let p = location.hash.slice(1) || 'live';
   if (!pages.includes(p) || (p === 'flight' && !flight)) p = 'live';
@@ -124,7 +129,12 @@ function show() {
 window.addEventListener('hashchange', show);
 window.addEventListener('resize', () => redraw());
 function current() { return pages.find((q) => !$('page-' + q).hidden); }
-function redraw() { const p = current(); if (p === 'live') drawLive(); if (p === 'link') drawNoise(); if (p === 'flight') drawFlight(); if (p === 'budget') drawBudget(); }
+function redraw() {
+  const p = current();
+  if (p === 'live') drawLive();
+  if (p === 'link') drawNoise();
+  if (p === 'flight') { drawFlightNoise(); drawFlight(); }
+}
 
 // ---- the graph checklist: which statistics are graphed, per page
 let graphsFor = null, graphsTrigger = null;
@@ -144,20 +154,27 @@ function closeGraphs(restoreFocus = true) {
   graphsTrigger = null;
 }
 $('graphs-close').addEventListener('click', () => closeGraphs());
-// the viewer's keys also work here (outside text fields): S / Esc close the panel, R records
+// Viewer shortcuts also work here when focus is outside a form control.
 document.addEventListener('keydown', (e) => {
-  const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName);
+  const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) || e.target.isContentEditable;
   if (e.key === 'Escape') { if (!$('graphs-pop').hidden) closeGraphs(); else invoke('close_settings'); return; }
-  if (typing || e.ctrlKey || e.altKey || e.metaKey) return;
-  if (e.key === 's' || e.key === 'S') invoke('close_settings');
-  else if (e.key === 'r' || e.key === 'R') invoke('record');
+  if (typing || e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
+  switch (e.key.toLowerCase()) {
+    case 's': invoke('close_settings'); break;
+    case 'r': invoke('record'); break;
+    case 'h': invoke('toggle_bar'); break;
+    case 'q': invoke('quit'); break;
+  }
 });
 $('close').addEventListener('click', () => invoke('close_settings'));
 function openGraphs(page) {
   graphsFor = page;
   const on = new Set(chosen(page));
   const list = $('graphs-list'); list.innerHTML = '';
-  for (const f of FIELDS) {
+  const options = page === 'flight'
+    ? FIELDS.flatMap(f => f.key === MEDIAN_NOISE ? [f, LIVE_NOISE] : [f])
+    : FIELDS;
+  for (const f of options) {
     if (HIDDEN.has(f.key)) continue;
     const l = document.createElement('label');
     l.innerHTML = `<input type="checkbox"${on.has(f.key) ? ' checked' : ''}><span></span><span class="u"></span>`;
@@ -327,6 +344,38 @@ function fillLinkForm(force) {
   } else $('f-freq').value = (c.freq_hz / 1e6).toFixed(3);
   showHopPlan();
 }
+let savingRotation = false, rotationDraft = null;
+const rotationSelect = $('air-rotation'), rotationSave = $('air-rotation-save');
+function drawCameraOrientation(ground) {
+  const available = !!ground.cfg?.locked && ground.profile?.split(/\s+/).includes('camera=1')
+    && ground.camera_rotation != null;
+  if (!available && !savingRotation) rotationDraft = null;
+  rotationSelect.options[0].hidden = !!available;  // "Unavailable" is the placeholder, never a choice
+  rotationSelect.value = available ? String(rotationDraft ?? ground.camera_rotation) : '';
+  rotationSelect.disabled = !available || savingRotation;
+  rotationSave.disabled = rotationSelect.disabled || applyingLink || rotationDraft == null
+    || rotationDraft === ground.camera_rotation;
+  $('air-rotation-help').hidden = !!available;
+}
+rotationSelect.addEventListener('change', () => {
+  rotationDraft = Number(rotationSelect.value);
+  $('air-rotation-status').textContent = '';
+  drawCameraOrientation(st.ground);
+});
+rotationSave.addEventListener('click', async () => {
+  const status = $('air-rotation-status'), degrees = rotationDraft;
+  if (rotationSave.disabled) return;
+  savingRotation = true;
+  drawLink();
+  try {
+    msg(status, 'Saving camera orientation…', true);
+    await invoke('set_camera_orientation', { degrees });
+    await waitForLink((g) => g.camera_rotation === degrees, 'The Air unit did not confirm the camera change.');
+    rotationDraft = null;
+    msg(status, 'Camera orientation saved on the Air unit.', true);
+  } catch (e) { msg(status, String(e), false); }
+  finally { savingRotation = false; drawLink(); }
+});
 function drawLink() {
   const gr = st.ground, scan = gr.cfg, saved = savedPlan(gr.profile);
   if (!gr.port || !scan) lastLockedPlan = null;
@@ -334,7 +383,8 @@ function drawLink() {
   const c = confirmedPlan(gr);
   const canEdit = !!gr.port && !!scan && !gr.error;
   const linked = !!scan?.locked;
-  $('lk-apply').disabled = applyingLink || !canEdit;
+  $('lk-apply').disabled = applyingLink || savingRotation || !canEdit;
+  drawCameraOrientation(gr);
   $('lk-apply').textContent = linked ? 'Save to both radios' : 'Save to Ground';
   $('lk-edit-help').textContent = !canEdit ? 'Connect the Ground to change the radio settings.'
     : linked ? 'Saves frequency, hopping and power on both radios.'
@@ -434,7 +484,6 @@ $('lk-apply').addEventListener('click', async () => {
 // line-of-sight range (free space, 20 dB per decade of distance).
 const NZ_AXIS = { lo: -115, hi: -90, ticks: [-115, -110, -105, -100, -95, -90] };
 const noiseTarget = (hz) => (hz >= 1.5e9 ? -107 : -110);
-let nzHover = null;
 function noiseChannels(c) {
   if (!c) return [];
   if (!c.hop) return [c.freq_hz / 1e6];
@@ -480,11 +529,6 @@ function drawNoiseEstimate(nz, c) {
   else {
     html += `<span class="${e.rise >= 6 ? 'msg-bad' : 'warn-t'}">${fmtNum(e.rise, 1)} dB above the ${e.target} dBm target</span>: ` +
       `about <b>${Math.round(e.factor * 100)} %</b> of the line-of-sight range of a quiet site.`;
-    try {
-      const p = { ...LB.DEFAULTS, ...(typeof lbP === 'object' && lbP ? lbP : {}) };
-      const d = (rise) => LB.calculate({ ...p, noise_rise: rise }).scenarios[0].d;
-      html += ` With the Link budget page's settings: ${LB.dist(d(0))} → <b>${LB.dist(d(e.rise))}</b> in clear line of sight.`;
-    } catch (_) { /* no link budget */ }
   }
   if (e.worst && e.worst[1] - e.target >= 6) html += ` Noisiest channel: ${e.worst[0].toFixed(3)} MHz at ${fmtNum(e.worst[1], 1)} dBm.`;
   el.innerHTML = html;
@@ -501,8 +545,33 @@ function drawNoise() {
       (nz.full ? ' · full-time scan, no video' : ' · beside the video') +
       (fresh ? '' : ` · not updated for ${mmss(age)}`);
   drawNoiseEstimate(nz, c);
-  const cv = $('nz-canvas'); const { g, W, H } = canvasCtx(cv);
+  const target = noiseTarget(nz?.lo_hz ?? c?.freq_hz ?? 868e6);
+  $('nz-target').textContent = `Target ${target} dBm`;
+  drawNoiseSpectrum($('nz-canvas'), nz, target, 'No noise measured yet');
+}
+function drawFlightNoise() {
+  const section = $('fl-noise');
+  section.hidden = !chosen('flight').includes(LIVE_NOISE.key);
+  if (section.hidden) return;
+  const ground = st?.ground;
+  const nz = ground?.port ? ground.noise : null;
+  const age = nz ? Math.max(0, Date.now() / 1000 - nz.updated) : 0;
+  const source = nz?.full ? 'Ground full scan' : 'Current Ground scan';
+  $('fl-nz-state').textContent = nz
+    ? `${source} · Last 30 s${age >= 5 ? ` · Updated ${mmss(age)} ago` : ''}`
+    : 'Current Ground scan';
+  const target = nz ? noiseTarget(nz.lo_hz) : null;
+  $('fl-nz-target').hidden = target == null;
+  $('fl-nz-target').textContent = target == null ? '' : `Target ${target} dBm`;
+  drawNoiseSpectrum($('fl-nz-canvas'), nz, target, ground?.port ? 'Waiting for a Ground noise scan' : 'Connect a Ground receiver to see live noise');
+}
+function drawNoiseSpectrum(cv, nz, target, empty) {
+  const { g, W, H } = canvasCtx(cv);
   const L = 44, R = W - 10, Tp = 24, B = H - 34;
+  const n = nz?.dbm.length ?? 0;
+  const lo = nz ? nz.lo_hz / 1e6 : 0, step = nz ? nz.step_hz / 1e6 : 1, hi = lo + (n - 1) * step;
+  const fresh = nz && Date.now() / 1000 - nz.updated < 5;
+  const tip = cv.nextElementSibling;
   g.font = MONO; g.textBaseline = 'middle';
   const ax = NZ_AXIS;
   const y = (v) => B - (Math.max(ax.lo, Math.min(ax.hi, v)) - ax.lo) / (ax.hi - ax.lo) * (B - Tp);
@@ -510,16 +579,17 @@ function drawNoise() {
     g.strokeStyle = C.grid; g.lineWidth = 1; g.beginPath(); g.moveTo(L, Math.round(y(tk)) + .5); g.lineTo(R, Math.round(y(tk)) + .5); g.stroke();
     g.fillStyle = C.axis; g.textAlign = 'right'; g.fillText(fmtNum(tk), L - 6, y(tk));
   }
-  const target = noiseTarget(nz ? nz.lo_hz : c ? c.freq_hz : 868e6);
-  $('nz-target').textContent = `Target ${target} dBm`;
   const dashed = () => {
+    if (target == null) return;
     g.strokeStyle = C.ink; g.globalAlpha = 0.75; g.lineWidth = 1.2; g.setLineDash([6, 4]); g.beginPath();
     g.moveTo(L, Math.round(y(target)) + .5); g.lineTo(R, Math.round(y(target)) + .5); g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
   };
   g.fillStyle = C.axis; g.textAlign = 'left'; g.fillText('dBm', 8, 10);
   g.textAlign = 'right'; g.fillText('MHz', R, H - 8);
-  const vals = nz ? nz.dbm.filter((v) => v != null) : [];
-  if (!vals.length) { dashed(); g.fillStyle = C.axis; g.textAlign = 'center'; g.fillText('no noise measured yet', (L + R) / 2, (Tp + B) / 2 - 20); $('nz-tip').hidden = true; return; }
+  if (!nz?.dbm.some(v => v != null)) {
+    dashed(); g.fillStyle = C.axis; g.textAlign = 'center'; g.fillText(empty, (L + R) / 2, (Tp + B) / 2); tip.hidden = true;
+    return;
+  }
   const x = noiseX(cv, nz);
   const span = Math.max(hi - lo, 1e-3);
   const fstep = [0.5, 1, 2, 5, 10, 20, 50].find((d) => span / d <= 8) || 100;
@@ -546,9 +616,9 @@ function drawNoise() {
   g.fillStyle = C.bad;
   for (let i = 0; i < n; i++) if (nz.dbm[i] != null && nz.dbm[i] > ax.hi) { g.beginPath(); g.moveTo(x(fs[i]) - 4, Tp + 6); g.lineTo(x(fs[i]) + 4, Tp + 6); g.lineTo(x(fs[i]), Tp); g.fill(); }
   g.restore();
-  const tip = $('nz-tip');
-  if (nzHover != null) {
-    const i = Math.max(0, Math.min(n - 1, Math.round((nzHover - lo) / step)));
+  const hover = cv._noiseX;
+  if (hover >= L && hover <= R) {
+    const i = Math.max(0, Math.min(n - 1, Math.round((x.inv(hover) - lo) / step)));
     const px = x(fs[i]);
     g.strokeStyle = C.ink; g.lineWidth = 1; g.beginPath(); g.moveTo(px + .5, Tp); g.lineTo(px + .5, B); g.stroke();
     tipAt(tip, cv.parentElement, px + cv.offsetLeft, y(nz.dbm[i] ?? ax.lo) + cv.offsetTop,
@@ -557,24 +627,18 @@ function drawNoise() {
       `<div class="tr"><span>p95, 30 s</span><span>${fmtNum(nz.p95[i], 1)} dBm</span></div>`);
   } else tip.hidden = true;
 }
-$('nz-canvas').addEventListener('mousemove', (e) => {
-  const nz = st && st.ground.noise;
-  if (!nz || !nz.dbm.length) return;
-  nzHover = noiseX(e.currentTarget, nz).inv(e.offsetX); drawNoise();
-});
-$('nz-canvas').addEventListener('mouseleave', () => { nzHover = null; drawNoise(); });
+function bindNoiseHover(cv, draw) {
+  cv.addEventListener('mousemove', e => { cv._noiseX = e.offsetX; draw(); });
+  cv.addEventListener('mouseleave', () => { cv._noiseX = undefined; draw(); });
+}
+bindNoiseHover($('nz-canvas'), drawNoise);
+bindNoiseHover($('fl-nz-canvas'), drawFlightNoise);
 
-// ---- Picture options (saved by the app)
+// ---- The app's saved settings (the recording folder). The camera orientation is the Air unit's (setup site, Pair).
 let prefs = null;
 async function loadPrefs() {
   prefs = await invoke('get_prefs');
-  $('pic-flip').value = String(prefs.flip);
 }
-function savePrefs() {
-  prefs = { ...prefs, flip: +$('pic-flip').value };
-  invoke('set_prefs', { p: prefs });
-}
-['pic-flip'].forEach((id) => $(id).addEventListener('change', savePrefs));
 
 // ---- Developer: injected packet loss (not saved: off whenever the app starts)
 async function setInjection(pct, burst) {
@@ -592,18 +656,43 @@ $('inj-off').addEventListener('click', () => { $('inj-pct').value = '0'; setInje
 
 // ---- Recordings
 $('rec-btn').addEventListener('click', () => invoke('record').then(() => setTimeout(loadSessions, 600)));
-$('open-dir').addEventListener('click', () => invoke('open_folder', { path: null }));
-$('change-dir').addEventListener('click', async () => { if (await invoke('choose_out_dir')) { await loadPrefs(); loadSessions(); } });
-$('open-other').addEventListener('click', async () => { const d = await invoke('pick_flight'); if (d) openFlight(d); });
+async function showInExplorer(path, status) {
+  try { await invoke('open_folder', { path }); }
+  catch (e) { msg(status, String(e), false); }
+}
+const folderPickers = [$('change-dir'), $('open-other')];
+async function chooseRecordingFolder(button, command, onSelected) {
+  folderPickers.forEach(b => { b.disabled = true; });
+  try {
+    const dir = await invoke(command);
+    if (dir) await onSelected(dir);
+  } catch (e) {
+    msg($('saved-status'), 'Could not open the folder picker: ' + e, false);
+  } finally {
+    folderPickers.forEach(b => { b.disabled = false; });
+    if (current() === 'recordings') button.focus({ preventScroll: true });
+  }
+}
+$('open-dir').addEventListener('click', () => showInExplorer(null, $('saved-status')));
+$('change-dir').addEventListener('click', e => chooseRecordingFolder(e.currentTarget, 'choose_out_dir', async () => {
+  await loadPrefs();
+  await loadSessions();
+}));
+$('open-other').addEventListener('click', e => chooseRecordingFolder(e.currentTarget, 'pick_flight', openFlight));
+$('fl-folder').addEventListener('click', () => { if (flightDir) showInExplorer(flightDir, $('fl-action-status')); });
 function drawRec() {
   const r = st.recording;
   $('rec-chip').hidden = !r;
   if (r) $('rec-text').textContent = `REC ${mmss(Date.now() / 1000 - r.started)} · ${bytes(r.bytes)}`;
   const b = $('rec-btn');
-  b.textContent = r ? 'Stop recording (R)' : 'Start recording (R)'; b.className = 'btn' + (r ? ' recording' : ' primary');
+  const wait = !r && st.rec_pending;
+  b.textContent = r ? 'Stop recording (R)' : wait ? 'Cancel recording (R)' : 'Start recording (R)';
+  b.className = 'btn' + (r || wait ? ' recording' : ' primary');
   $('out-dir').textContent = st.out_dir;
   if (st.ground.error?.startsWith('cannot record:')) msg($('rec-status'), st.ground.error, false);
-  else if (r) $('rec-status').textContent = '';
+  else if (wait) $('rec-status').textContent = 'Starts as soon as the Ground and the Air unit report their versions (with the video).';
+  else if (r || drawRec.wait) $('rec-status').textContent = '';
+  drawRec.wait = wait;
   if (!!r !== drawRec.was) { drawRec.was = !!r; if (!r && current() === 'recordings') setTimeout(loadSessions, 300); }
 }
 const exporting = {}; // dir -> text
@@ -670,7 +759,7 @@ T.event.listen('export', (e) => {
     link.textContent = ' Show file';
     link.addEventListener('click', (event) => {
       event.preventDefault();
-      invoke('open_folder', { path: p.path });
+      showInExplorer(p.path, $('fl-action-status'));
     });
     $('fl-export-msg').append(link);
   }
@@ -691,6 +780,13 @@ async function openFlight(dir, loaded) {
     ['PACKETS REBUILT · LOST', `${s.rebuilt == null ? '–' : s.rebuilt.toLocaleString()} · ${s.lost.toLocaleString()}`],
   ];
   $('fl-tiles').innerHTML = tiles.map(([k, v, c]) => `<div class="tile"><span class="k">${k}</span><span class="v ${c || ''}">${v}</span></div>`).join('');
+  const v = flight.versions, k = v && v.link;
+  const tx = !k ? '' : ` · TX ${fmtNum(k.tx_pwr_dbm, 1)} dBm, ` + (k.hop_channels
+    ? `hopping ${k.hop_channels} × ${fmtNum(k.hop_spacing_hz / 1e6, 3)} MHz around ${fmtNum(k.freq_hz / 1e6, 3)} MHz`
+    : `${fmtNum(k.freq_hz / 1e6, 3)} MHz`);
+  $('fl-versions').textContent = v
+    ? `Recorded with Horizon Receiver ${v.app} · Ground ${v.ground.fw || '?'} ${v.ground.git || '?'} · Air radio ${v.air_radio_git === '00000000' ? 'not reported' : v.air_radio_git}${tx}`
+    : 'Versions not recorded (an app from before 2026-12-05).';
   const pb = $('fl-problems'); pb.innerHTML = '';
   if (!flight.problems.length) pb.innerHTML = '<p class="muted small">None: the link held for the whole flight.</p>';
   for (const p of flight.problems) {
@@ -773,23 +869,24 @@ function drawFlight() {
   $('fl-sub').textContent = `${mmss(s.duration)} · ` + (r ? (r.error ? r.error : r.ended ? 'ended in the viewer' : r.playing ? `playing in the viewer${r.speed !== 1 ? ' at ' + r.speed + '×' : ''}` : 'paused in the viewer')
     : s.replayable ? 'Click the timeline to jump to a time' : 'statistics only');
   const { g, W, H } = canvasCtx(cvF);
-  const keys = chosen('flight').filter((k) => flight.series.some((x) => x[0] === k));
+  const series = new Map(flight.series);
+  const keys = chosen('flight').filter(k => k === MEDIAN_NOISE || series.has(k));
   const L = 52, R = W - 10, Tp = 12, B = H - 22;
   const x = (t) => L + (t - a) / (b - a) * (R - L); x.inv = (px) => a + (px - L) / (R - L) * (b - a);
   cvF._x = x;
   g.font = MONO; g.textBaseline = 'middle';
-  if (!keys.length) { g.fillStyle = C.axis; g.textAlign = 'center'; g.fillText('No graphs chosen: Graphs… picks them.', W / 2, H / 2); return; }
+  if (!keys.length) { g.fillStyle = C.axis; g.textAlign = 'center'; g.fillText('No timeline graphs selected', W / 2, H / 2); }
   // problems: shaded spans with a mark on top; the selection
   for (const p of flight.problems) {
     g.fillStyle = C.probBand; g.fillRect(x(p.start), Tp, Math.max(3, x(p.end) - x(p.start)), B - Tp);
     g.fillStyle = C.warn; g.fillRect(x(p.start) - 2, 0, 4, 9);
   }
   if (sel) { g.fillStyle = C.sel; g.fillRect(x(sel[0]), Tp, x(sel[1]) - x(sel[0]), B - Tp); }
-  const laneH = (B - Tp) / keys.length;
+  const laneH = (B - Tp) / Math.max(1, keys.length);
   const tipRows = [];
   const hi = flHover != null ? nearest(flight.time, flHover) : -1;
   keys.forEach((k, li) => {
-    const f = FIELDS[FIDX[k]], vals = flight.series.find((x) => x[0] === k)[1];
+    const f = FIELDS[FIDX[k]], vals = series.get(k) || [];
     const top = Tp + li * laneH + 16, bot = Tp + (li + 1) * laneH - 6;
     const finite = vals.filter((v) => v != null);
     const ax = f.unit === '%' ? { lo: 0, hi: 100, ticks: [0, 100] } : niceAxis(Math.min(...finite), Math.max(...finite));
@@ -797,6 +894,10 @@ function drawFlight() {
     g.strokeStyle = C.grid; g.lineWidth = 1; g.beginPath(); g.moveTo(L, Math.round(bot) + .5); g.lineTo(R, Math.round(bot) + .5); g.stroke();
     g.fillStyle = '#b5c5ce'; g.textAlign = 'left'; g.font = '12px Helvetica, Arial, sans-serif'; g.fillText(`${f.label} (${f.unit})`, L + 4, top - 8);
     g.font = MONO; g.fillStyle = C.axis; g.textAlign = 'right';
+    if (!finite.length && k === MEDIAN_NOISE) {
+      g.textAlign = 'center'; g.fillText('No recorded noise for this flight', (L + R) / 2, (top + bot) / 2);
+      return;
+    }
     if (finite.length) { const d = ax.hi - ax.lo < 4 ? 1 : 0; g.fillText(fmtNum(ax.hi, d), L - 6, top + 4); g.fillText(fmtNum(ax.lo, d), L - 6, bot - 4); }
     g.save(); g.beginPath(); g.rect(L, top - 2, R - L, bot - top + 4); g.clip();
     line(g, flight.time, vals, x, y, 3, C.accent, 1.8);
@@ -846,7 +947,7 @@ function onState(s) {
   $('who').textContent = g.port ? `Ground · ${g.port}` + (board ? `\nfirmware ${board.slice(0, 8)}` : '') : (g.error || 'no receiver');
   drawRec(); drawLink();
   if (current() === 'live') drawLive();
-  if (current() === 'flight') drawFlight();
+  if (current() === 'flight') { drawFlightNoise(); drawFlight(); }
 }
 (async function start() {
   FIELDS = await invoke('fields');

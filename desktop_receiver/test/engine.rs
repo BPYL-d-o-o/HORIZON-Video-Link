@@ -324,3 +324,26 @@ fn noise_line() {
     );
     assert!(matches!(l, Line::Other));
 }
+
+#[test]
+fn air_status_carries_the_radio_commit() {
+    // radio_firmware/src/tx.c air_status(): "HS" 1, state, ages, error, uptime, commit (LE), xor
+    let mut e = vec![0u8; ENTRY];
+    e[..3].copy_from_slice(&[0xff; 3]);
+    e[3..6].copy_from_slice(&[b'H', b'S', 1]);
+    e[6] = AIR_VIDEO;
+    e[16..20].copy_from_slice(&0x8ea3_a987u32.to_le_bytes());
+    e[20] = e[3..20].iter().fold(0x5a, |a, b| a ^ b);
+    let a = air_status(&e).unwrap();
+    assert_eq!((a.state, format!("{:08x}", a.fw_git)), (AIR_VIDEO, "8ea3a987".to_string()));
+    assert_eq!(a.camera_rotation, None); // older Air frame
+    e[21..23].copy_from_slice(&0xb8b3u16.to_le_bytes()); // unrelated link ID
+    e[23..25].copy_from_slice(&[1, 0x5b]);
+    assert_eq!(air_status(&e).unwrap().camera_rotation, Some(0));
+    e[23..25].copy_from_slice(&[2, 0x58]);
+    assert_eq!(air_status(&e).unwrap().camera_rotation, Some(180));
+    e[24] ^= 1;
+    assert_eq!(air_status(&e).unwrap().camera_rotation, None);
+    e[17] ^= 1;
+    assert!(air_status(&e).is_none());
+}

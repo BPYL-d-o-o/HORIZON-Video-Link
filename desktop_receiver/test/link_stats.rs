@@ -57,7 +57,11 @@ fn main() {
             rows += 1;
             next += 0.5;
         }
-        match engine::line(text, &mut stream, &mut sink, &mut ids) {
+        let line = engine::line(text, &mut stream, &mut sink, &mut ids);
+        if line.crc_failed() {
+            st.crc_error(t);
+        }
+        match line {
             Line::Packet {
                 ok: true,
                 filler,
@@ -74,8 +78,7 @@ fn main() {
                     st.block(t, false);
                 }
             }
-            Line::Packet { ok: false, .. } => st.missed(t, true),
-            Line::Miss { .. } => st.missed(t, false),
+            Line::Packet { ok: false, .. } | Line::Miss { .. } => st.missed(t),
             Line::Ident(_) => st.ident(),
             Line::Skip => st.skipped(),
             Line::Cfg { freq_hz, hop, .. } => plan = Some((freq_hz, hop)),

@@ -53,6 +53,7 @@ typedef struct {
     char last_t[200];
     char events[4][120];
     unsigned nevents;
+    unsigned camera_request;
     uint64_t status_frames, spi_errors;
 } hz_link_t;
 
@@ -126,7 +127,7 @@ static inline void hz_link_status(hz_link_t *l, const uint8_t *rx, unsigned n) {
         if (x == rx[i + 31]) f = rx + i;
     }
     if (!f) return;
-    int depth = f[2], ev = f[3];
+    int depth = f[2] & 0x3F, ev = f[3];
     uint32_t acc = (uint32_t)f[4] | (uint32_t)f[5] << 8 | (uint32_t)f[6] << 16 | (uint32_t)f[7] << 24;
     uint16_t c[5];
     for (unsigned i = 0; i < 5; i++) c[i] = (uint16_t)(f[8 + 2 * i] | f[9 + 2 * i] << 8);
@@ -143,6 +144,7 @@ static inline void hz_link_status(hz_link_t *l, const uint8_t *rx, unsigned n) {
     if (l->written < 0 || acc < l->accepted) l->written = acc;  /* first status, or the RP2350 restarted */
     if (acc != l->accepted) l->acc_change_t = now;
     l->depth = depth; l->accepted = acc; l->have_status = 1;
+    l->camera_request = f[2] >> 6;
     if (l->evcount >= 0 && ev != l->evcount) {
         char e[120];
         snprintf(e, sizeof e, "command / change event: freq_hz=%u pwr=%d", hz, pwr);
@@ -287,6 +289,14 @@ static inline int hz_link_set_plan(hz_link_t *l, uint32_t hz, unsigned n, unsign
     }
     return -1;
 }
+
+#ifndef HZ_PI
+static inline int hz_link_report_camera(hz_link_t *l, unsigned applied, unsigned handled) {
+    uint8_t rec[8] = {0xA5, 0x1A, (uint8_t)applied, (uint8_t)handled, (uint8_t)(0x5A ^ applied ^ handled)};
+    uint8_t rx[sizeof rec];
+    return hz_xfer(l, rec, rx, sizeof rec);
+}
+#endif
 
 /* Callsign record A5 1D n blob[n] xor (blob from hz_call_encode(); n = 0 clears it). */
 static inline int hz_link_set_call(hz_link_t *l, const uint8_t *blob, unsigned n) {

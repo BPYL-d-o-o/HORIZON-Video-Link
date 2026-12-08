@@ -42,6 +42,7 @@ endif()
 set(HZ_USB_PRODUCT_hat_rx "Horizon HAT receiver")
 set(HZ_USB_PRODUCT_ground_unit "Horizon Dev Ground Unit")
 set(HZ_USB_PRODUCT_micro_vrx "Horizon micro-VRx receiver")
+set(HZ_USB_PRODUCT_xiao_rx "Horizon XIAO receiver")
 set(HZ_USB_PRODUCT_hat_tx "Horizon HAT transmitter")
 set(HZ_USB_PRODUCT_air_radio "Horizon Dev Air radio")
 set(HZ_USB_PRODUCT_micro_vtx "Horizon micro-VTx radio")
@@ -89,6 +90,12 @@ target_link_libraries(ground_unit hardware_flash)
 hz_target(micro_vrx)
 target_compile_definitions(micro_vrx PRIVATE HZ_BOARD=6 PICO_FLASH_SIZE_BYTES=2097152)
 target_link_libraries(micro_vrx hardware_flash)
+
+# xiao_rx: the same receiver, hand-built from a Seeed XIAO RP2350 (2 MB flash) and a Seeed Wio-LR2021 (src/board.h
+# HZ_BOARD 7).
+hz_target(xiao_rx)
+target_compile_definitions(xiao_rx PRIVATE HZ_BOARD=7 PICO_FLASH_SIZE_BYTES=2097152)
+target_link_libraries(xiao_rx hardware_flash)
 
 # air_radio: the same transmitter on the Horizon Dev Air (Luckfox Pico, RP2354A and NiceRF LoRa2021F33 on
 # one board; pins in src/board.h, HZ_BOARD 3). Identical radio, slots, command slots and over-the-air format as

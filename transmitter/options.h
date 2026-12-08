@@ -26,6 +26,7 @@ typedef struct {
     int stamp;
     int prio;
     unsigned min_qp, max_qp, min_iqp, max_iqp;
+    unsigned col_w, col_every, col_qp;  /* Luckfox column refresh (--columns W,N; col_w 0 = keyframes every keyint) */
     unsigned frames;       /* stop after this many encoded frames (0 = run forever) */
     int mirror, flip;      /* sensor orientation */
     const char *iq_dir;

@@ -23,7 +23,7 @@ static void host_status_publish(void);
 
 // Status frame, 32 bytes, repeated endlessly on MISO by a second DMA channel; the host finds it by sync + checksum
 // (a frame torn by an update fails the checksum):
-//  0 C3  1 3C  2 queue depth  3 event counter  4..7 records accepted (u32)  8..9 sent  10..11 fail
+//  0 C3  1 3C  2 queue depth (low 6 bits), pending camera request (high 2 bits)  3 event counter  4..7 records accepted (u32)  8..9 sent  10..11 fail
 //  12..13 late  14..15 data  16..17 idle  18 bad  19 TX power (half dBm, i8)  20..23 freq_hz (u32)
 //  24..25 seq16  26 command slots entered  27 command-slot IRQs  28 last command-slot flags (below)
 //  29..30 arrival of the last command-slot IRQ, 16 us units from 2 ms before the slot start
@@ -35,6 +35,13 @@ static uint8_t host_status[STATUS_LEN] __attribute__((aligned(STATUS_LEN)));
 static uint16_t tot_sent, tot_fail, tot_late, tot_data, tot_idle;
 static uint8_t ev_count;
 static int8_t g_txpwr = TX_POWER_HALF_DBM;
+static uint8_t g_camera_orientation;  // 0 unavailable, 1 as built, 2 rotated
+static uint8_t g_camera_request;      // pending request for the camera host, same values
+static uint64_t g_camera_report_at;
+
+static uint8_t camera_orientation(void) {
+    return time_us_64() - g_camera_report_at < 5000000u ? g_camera_orientation : 0;
+}
 // The power at the LR2021 pin (half dBm): on the 2.4 GHz path radio.c keeps RADIO_HF_POWER whatever is asked.
 static int8_t pwr_out(int8_t requested) { return radio_is_hf() ? (int8_t)RADIO_HF_POWER : requested; }
 #define WHO_FRAME_US 300000u
@@ -367,13 +374,14 @@ static unsigned host_small_len(const uint8_t* r, unsigned n) {
     case HOST_WHO_SYNC: return 4u;
     case HOST_CALL_SYNC: return n >= 3u ? 4u + r[2] : 0u;
     case HOST_PLAN_SYNC: return 10u;
+    case HOST_CAMERA_SYNC: return 5u;
     case HOST_STAT_SYNC: return 4u;
     default: return 0u;
     }
 }
 static bool host_sync2(int c) {
     return c == 0x5A || c == HOST_PWR_SYNC || c == HOST_CALL_SYNC || c == HOST_IDENT_SYNC || c == HOST_WHO_SYNC ||
-           c == HOST_PLAN_SYNC || c == HOST_STAT_SYNC || c == HOST_UPD_SYNC;
+           c == HOST_PLAN_SYNC || c == HOST_STAT_SYNC || c == HOST_UPD_SYNC || c == HOST_CAMERA_SYNC;
 }
 // False if the record is malformed.
 static bool host_small_record(const uint8_t* r) {
@@ -396,6 +404,14 @@ static bool host_small_record(const uint8_t* r) {
     if (r[1] == HOST_WHO_SYNC) {  // A5 1F 01 FE: identity frame instead of the status frame for a moment
         if (r[2] != 1u || r[3] != 0xFEu) return false;
         g_who_until = time_us_64() + WHO_FRAME_US;
+        host_status_publish();
+        return true;
+    }
+    if (r[1] == HOST_CAMERA_SYNC) {
+        if (r[2] < 1u || r[2] > 2u || r[3] > 2u || r[4] != (uint8_t)(0x5A ^ r[2] ^ r[3])) return false;
+        g_camera_orientation = r[2];
+        g_camera_report_at = time_us_64();
+        if (r[3] == g_camera_request) g_camera_request = 0;
         host_status_publish();
         return true;
     }
@@ -614,7 +630,7 @@ static void host_status_publish(void) {
     uint8_t f[STATUS_LEN] = {0};
     uint32_t acc = rec_ok, hz = g_freq_hz;
     f[0] = 0xC3; f[1] = 0x3C;
-    f[2] = (uint8_t)(lq_head - lq_tail); f[3] = ev_count;
+    f[2] = (uint8_t)(lq_head - lq_tail) | (uint8_t)(g_camera_request << 6); f[3] = ev_count;
     f[4] = (uint8_t)acc; f[5] = (uint8_t)(acc >> 8); f[6] = (uint8_t)(acc >> 16); f[7] = (uint8_t)(acc >> 24);
     f[8] = (uint8_t)tot_sent; f[9] = (uint8_t)(tot_sent >> 8);
     f[10] = (uint8_t)tot_fail; f[11] = (uint8_t)(tot_fail >> 8);
@@ -816,6 +832,7 @@ static void air_status(uint8_t* e, bool stopping) {
     e[7] = (uint8_t)rec; e[8] = (uint8_t)(rec >> 8); e[9] = (uint8_t)seen; e[10] = (uint8_t)(seen >> 8);
     e[11] = g_host_err;
     e[12] = (uint8_t)up; e[13] = (uint8_t)(up >> 8); e[14] = (uint8_t)(up >> 16); e[15] = (uint8_t)(up >> 24);
+    e[23] = st == AIR_ST_VIDEO ? camera_orientation() : 0; e[24] = (uint8_t)(0x5A ^ e[23]);
     e[16] = (uint8_t)h; e[17] = (uint8_t)(h >> 8); e[18] = (uint8_t)(h >> 16); e[19] = (uint8_t)(h >> 24);
     uint8_t x = 0x5A;
     for (unsigned i = 3; i < 20; i++) x ^= e[i];
@@ -847,7 +864,8 @@ static void run_live_tx(void) {
     lr20xx_system_set_fs_mode(radio);  // keep TCXO and PLL running between packets
     radio_set_freq(g_freq_hz);
     uint32_t cur_hz = g_freq_hz;       // where the synthesizer is (hopping: retuned between packets)
-    uint32_t last_plan_ann = 0;
+    uint32_t last_plan_ann = 0, last_air_status = 0;
+    uint8_t last_camera_orientation = 0;
     uint64_t t = time_us_64() + 200000;
     for (;;) {
         uint16_t s16 = (uint16_t)seq;
@@ -957,6 +975,9 @@ static void run_live_tx(void) {
             if (act.flags == CMD_F_CALL) {
                 call_stage_apply(&act);
                 ev_count++; host_status_publish();
+            } else if (act.flags == CMD_F_CAMERA) {
+                g_camera_request = (uint8_t)act.pwr;
+                host_status_publish();
             } else if (act.flags & CMD_F_HOP) {
                 hop_t h = {act.hn, act.hstep};
                 hop_set(&h);
@@ -982,7 +1003,7 @@ static void run_live_tx(void) {
                 printf("C applied freq_hz=%lu pwr=%d\n", (unsigned long)g_freq_hz, pwr);
                 ev_count++; host_status_publish();
             }
-            if (ok && act.flags != CMD_F_CALL) tx_prof_save_current();
+            if (ok && (act.flags & (CMD_F_FREQ | CMD_F_HOP | CMD_F_PWR))) tx_prof_save_current();
             act_valid = false;
             uint64_t now = time_us_64();
             while (now + 150 > t) { t += SLOT_US; seq++; late++, tot_late++; }
@@ -1047,7 +1068,7 @@ static void run_live_tx(void) {
                     lr20xx_radio_fifo_read_rx(radio, pkt, CMD_LEN);
                     bool dec = vcmd_decode(pkt, false, &c) || vcall_decode(pkt, false, &c);
                     cmd_flags |= dec ? 32 : 64;
-                    if (!act_valid && dec) {
+                    if (!act_valid && dec && (c.flags != CMD_F_CAMERA || (camera_orientation() && !g_camera_request))) {
                         if (c.flags == CMD_F_CALL) call_stage_part(&c);
                         act = c;
                         act.eff = (uint16_t)(s16 + CMD_EFF);
@@ -1084,7 +1105,11 @@ static void run_live_tx(void) {
             last_plan_ann = seq;
         } else {
             pkt[0] = (uint8_t)seq; pkt[1] = (uint8_t)(seq >> 8);
-            if (lq_head != lq_tail) {
+            // Full video queues still need to advertise camera changes and capability.
+            const uint8_t orientation = camera_orientation();
+            const bool camera_status_due = orientation != last_camera_orientation ||
+                (orientation && seq - last_air_status >= PLAN_ANN_SLOTS);
+            if (lq_head != lq_tail && !camera_status_due) {
                 memcpy(pkt + 2, lq[lq_tail % LQ_CAP], ENTRY);
                 if (pkt[2] != 0xFF) link_key_entry(pkt + 2);  // the host builds unkeyed entries: keyed here
                 lq_tail++;
@@ -1093,6 +1118,8 @@ static void run_live_tx(void) {
                 memset(pkt + 2, 0, ENTRY);
                 pkt[2] = pkt[3] = pkt[4] = 0xFF;
                 air_status(pkt + 2, ident_quiet || g_ident_req == 2);
+                last_air_status = seq;
+                last_camera_orientation = orientation;
                 idle++, tot_idle++;
             }
         }

@@ -103,6 +103,7 @@ bool hop_retune(void) {
     return radio_retune_span(g_freq_hz, (uint32_t)hop_hz(g_freq_hz, &g_hop, 0), (uint32_t)hop_hz(g_freq_hz, &g_hop, g_hop.n - 1u));
 }
 bool vcmd_valid(const vcmd_t* c) {
+    if (c->flags == CMD_F_CAMERA) return c->id != 0 && c->hz == 0 && (c->pwr == 1 || c->pwr == 2);
     if (!(c->flags & (CMD_F_FREQ | CMD_F_PWR | CMD_F_HOP)) || (c->flags & ~(CMD_F_FREQ | CMD_F_PWR | CMD_F_HOP))) return false;
     if ((c->flags & CMD_F_FREQ) && !vfreq_ok(c->hz)) return false;
     // A 2.4 GHz TX announces RADIO_HF_POWER, below the sub-GHz minimum.

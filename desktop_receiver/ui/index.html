@@ -12,7 +12,6 @@
   <a href="#link" data-page="link">Settings</a>
   <a href="#recordings" data-page="recordings">Recordings</a>
   <a href="#flight" data-page="flight" id="nav-flight" hidden>Flight</a>
-  <a href="#budget" data-page="budget">Link budget</a>
   <div class="grow"></div>
   <div class="who mono" id="who">no receiver</div>
 </nav>
@@ -74,18 +73,23 @@
       <button class="btn primary" id="lk-apply" disabled>Save to both radios</button>
       <span class="muted small" id="lk-msg" role="status"></span>
     </div>
+    <div class="fields">
+      <label>Air camera orientation<select id="air-rotation" disabled>
+        <option value="" disabled>Unavailable</option>
+        <option value="0">As mounted</option>
+        <option value="180">Rotate 180°</option>
+      </select></label>
+    </div>
+    <div class="row wrap">
+      <button class="btn" id="air-rotation-save" disabled>Save to Air unit</button>
+      <span class="muted small" id="air-rotation-help">Requires a connected Air unit with camera orientation support.</span>
+      <span class="small" id="air-rotation-status" role="status"></span>
+    </div>
   </section>
   <section class="card">
     <div class="row spread">
       <div><h2>Callsign heard</h2><p class="muted">The Air unit identifies at least every 5 minutes. It is set on the setup site.</p></div>
       <div class="right"><span class="mono big" id="cs-heard">–</span><span class="small muted" id="cs-when"></span></div>
-    </div>
-  </section>
-  <section class="card">
-    <div><h2>Picture</h2><p class="muted">How the video is shown on this screen. Recordings and exports are not changed.</p></div>
-    <div class="fields">
-      <label style="max-width: 300px">Orientation<select id="pic-flip">
-        <option value="0">As the camera sends it</option><option value="3">Rotated 180° (camera mounted upside down)</option></select></label>
     </div>
   </section>
   <details class="card dev">
@@ -116,8 +120,8 @@
     </div>
     <div class="row wrap recording-folder">
       <span class="mono small muted" id="out-dir"></span>
-      <button class="btn small" id="open-dir">Open folder</button>
-      <button class="btn small" id="change-dir">Change folder…</button>
+      <button class="btn small" id="open-dir">Show in Explorer</button>
+      <button class="btn small" id="change-dir">Change save location…</button>
     </div>
     <p class="small" id="saved-status" role="status"></p>
     <div class="scroll">
@@ -139,10 +143,17 @@
   <div class="row wrap flight-controls">
     <button class="btn primary" id="fl-play">Play in viewer</button>
     <button class="btn" id="fl-live" disabled>Back to live</button>
+    <button class="btn" id="fl-folder">Show in Explorer</button>
     <span class="small muted" id="fl-sub"></span>
     <span class="small msg-bad" id="fl-action-status" role="status"></span>
   </div>
   <div class="tiles small-tiles" id="fl-tiles"></div>
+  <p class="small muted mono" id="fl-versions"></p>
+  <section class="card" id="fl-noise" hidden>
+    <div class="row spread wrap noise-head"><h2>Live noise level</h2><span class="small muted" id="fl-nz-state">Current Ground scan · Last 30 s</span></div>
+    <figure class="chart noise"><canvas id="fl-nz-canvas" role="img" aria-label="Current Ground noise by frequency, with 30-second median, fifth and 95th percentiles"></canvas><div class="tip" id="fl-nz-tip" hidden></div></figure>
+    <div class="small noise-legend"><span>Median</span><span>p5</span><span>p95</span><span id="fl-nz-target" class="muted"></span></div>
+  </section>
   <div class="flight-body">
     <figure class="card timeline"><canvas id="fl-canvas" aria-label="The flight's timeline"></canvas><div class="tip" id="fl-tip" hidden></div></figure>
     <aside>
@@ -161,6 +172,7 @@
   </div>
 </main>
 
+<!-- The calculator remains available in source without a receiver navigation route. -->
 <main id="page-budget" class="page" hidden>
   <header>
     <div><h1>Link budget</h1><p class="muted small">Estimate range and video bitrate for a radio setup.</p></div>
