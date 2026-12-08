@@ -85,8 +85,9 @@ padded while video waits: one packet can carry the end of one picture and the st
 bytes never wait for the next picture. The receiver cuts the stream at the AUDs.
 
 **OSD NAL (optional, `NAL 49`).** Flight controller OSD updates (MSP DisplayPort, terminated in `hz_vtx`) travel inside
-non-IDR access units as `00 00 00 01 62 01` followed by an RBSP-escaped payload (`00 00 00..03` → `00 00 03 00..03`), so
-they pack to their exact byte length, inherit block FEC protection, and never collide with start codes or AUDs:
+access units as `00 00 00 01 62 01` followed by an RBSP-escaped payload (`00 00 00..03` → `00 00 03 00..03`): in any
+non-IDR access unit, and in an IDR access unit only if the last OSD poll was at least 0.5 s earlier. They pack to their
+exact byte length, inherit block FEC protection, and never collide with start codes or AUDs:
 
 - byte 0: `(cols - 1) & 0x3F | (clear_all << 6)` (`cols = 1..64`, bit 7 = 0)
 - byte 1: `(rows - 1) & 0x1F | (fc_variant << 5)` (`rows = 1..32`; variant: `0` unknown, `1` BTFL, `2` INAV, `3` ARDU, `4` QUIC)
