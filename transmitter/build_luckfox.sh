@@ -16,6 +16,8 @@ mkdir -p "$here/build"
 # host tests (native compiler): the C transmitter side against the format's reference (format/packet.py)
 "${HOST_CC:-cc}" -O2 -Wall -Wextra -Werror "$here/test/test_sched_dump.c" -lpthread -o "$here/build/test_sched_dump"
 python3 "$here/test/test_swfec.py" "$here/build/test_sched_dump"
+"${HOST_CC:-cc}" -O2 -Wall -Wextra -Werror "$here/test/test_osd.c" -lpthread -o "$here/build/test_osd"
+"$here/build/test_osd"
 test -e "$here/build/targetlib/librockit.so" || { echo "missing build/targetlib/librockit.so (install.sh --pull-libs)" >&2; exit 1; }
 aiq="$sdk/media/isp/release_camera_engine_rkaiq_rv1106_arm-rockchip830-linux-uclibcgnueabihf/include/rkaiq"
 # the version stamped into hz_vtx: HZ_GIT (set by luckfox_image/air_build.sh for an exported commit), else this checkout

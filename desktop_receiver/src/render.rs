@@ -4,6 +4,9 @@
 //!
 //! The bar is drawn by Direct2D into the same back buffer: a separate window beside the video, even without
 //! overlapping it, makes every frame composed (~20 ms instead of ~2 ms).
+use crate::osd::{FcVariant, OsdGrid};
+use crate::osd_font::{self, Atlas};
+use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 use windows::core::{s, w, Interface, BOOL, PCSTR};
 use windows::Win32::Foundation::{E_FAIL, HANDLE, HMODULE, HWND, RECT};
@@ -114,6 +117,7 @@ pub struct Renderer {
     dw: IDWriteFactory,
     target: Option<ID2D1Bitmap1>,
     fonts: Option<Fonts>,
+    osd_atlases: HashMap<FcVariant, Atlas>,
     /// the bar's buttons in client pixels (for clicks), from the last frame drawn with the bar
     pub buttons: Vec<(u32, RECT)>,
     /// the link warning: an outline of this colour (r, g, b) around the video, or none
@@ -150,6 +154,82 @@ fn compile(entry: PCSTR, target: PCSTR) -> windows::core::Result<Vec<u8>> {
         let b = blob.unwrap();
         Ok(std::slice::from_raw_parts(b.GetBufferPointer() as *const u8, b.GetBufferSize()).to_vec())
     }
+}
+
+pub(crate) fn compile_lanczos_shaders(
+    device: &ID3D11Device,
+) -> windows::core::Result<(ID3D11VertexShader, ID3D11PixelShader)> {
+    unsafe {
+        let vsb = compile(s!("vs"), s!("vs_5_0"))?;
+        let mut vs = None;
+        device.CreateVertexShader(&vsb, None, Some(&mut vs))?;
+        let psb = compile(s!("ps_lanczos"), s!("ps_5_0"))?;
+        let mut ps = None;
+        device.CreatePixelShader(&psb, None, Some(&mut ps))?;
+        Ok((vs.unwrap(), ps.unwrap()))
+    }
+}
+
+pub(crate) fn draw_osd_on_dc(
+    dc: &ID2D1DeviceContext,
+    dw: &IDWriteFactory,
+    target: &ID2D1Bitmap1,
+    atlases: &mut HashMap<FcVariant, Atlas>,
+    r: D2D_RECT_F,
+    grid: &OsdGrid,
+    stale: bool,
+    blink_off: bool,
+) -> windows::core::Result<()> {
+    if grid.cols == 0 || grid.rows == 0 {
+        return Ok(());
+    }
+    if !atlases.contains_key(&grid.variant) {
+        let atlas = osd_font::build(dc, dw, grid.variant)?;
+        atlases.insert(grid.variant, atlas);
+    }
+    let atlas = &atlases[&grid.variant];
+    let (vw, vh) = ((r.right - r.left).max(1.0), (r.bottom - r.top).max(1.0));
+    let (gc, gr) = (grid.cols as f32, grid.rows as f32);
+    let cell_aspect = atlas.cell_w as f32 / atlas.cell_h as f32;
+    let cell_h = (vh / gr).min(vw / (gc * cell_aspect));
+    let cell_w = cell_h * cell_aspect;
+    let ox = r.left + (vw - gc * cell_w) * 0.5;
+    let oy = r.top + (vh - gr * cell_h) * 0.5;
+    let opacity = if stale { 0.60 } else { 1.0 };
+    unsafe {
+        dc.SetTarget(target);
+        dc.BeginDraw();
+        for row in 0..grid.rows as usize {
+            for col in 0..grid.cols as usize {
+                let cell = grid.get(row, col);
+                if cell.glyph == 0 || (cell.blink && blink_off) {
+                    continue;
+                }
+                let Some(src) = atlas.glyph_rect(cell.glyph) else {
+                    continue;
+                };
+                let left = ox + col as f32 * cell_w;
+                let top = oy + row as f32 * cell_h;
+                let dst = D2D_RECT_F {
+                    left,
+                    top,
+                    right: left + cell_w,
+                    bottom: top + cell_h,
+                };
+                dc.DrawBitmap(
+                    &atlas.bmp,
+                    Some(&dst),
+                    opacity,
+                    D2D1_INTERPOLATION_MODE_LINEAR,
+                    Some(&src),
+                    None,
+                );
+            }
+        }
+        dc.EndDraw(None, None)?;
+        dc.SetTarget(None);
+    }
+    Ok(())
 }
 
 fn client(hwnd: HWND) -> (u32, u32) {
@@ -262,6 +342,7 @@ impl Renderer {
                 dw,
                 target: None,
                 fonts: None,
+                osd_atlases: HashMap::new(),
                 buttons: Vec::new(),
                 shot: None,
                 outline: None,
@@ -358,8 +439,13 @@ impl Renderer {
     }
 
     /// Draws `pixels` (BGRA, w x h; None: the last picture again) below the bar (None: no bar, the video on the
-    /// whole screen) and presents it. Returns the present count.
-    pub fn present(&mut self, pixels: Option<(&[u8], u32, u32)>, bar: Option<&Bar>) -> windows::core::Result<u32> {
+    /// whole screen), with an optional flight controller OSD overlay over the video, and presents it.
+    pub fn present(
+        &mut self,
+        pixels: Option<(&[u8], u32, u32)>,
+        bar: Option<&Bar>,
+        osd: Option<(&OsdGrid, bool)>,
+    ) -> windows::core::Result<u32> {
         unsafe {
             let (cw, ch) = client(self.hwnd);
             if (cw, ch) != self.back {
@@ -435,6 +521,9 @@ impl Renderer {
                 self.ctx.PSSetShaderResources(0, Some(&[Some(view.clone())]));
                 self.ctx.Draw(3, 0);
             }
+            if let Some((grid, stale)) = osd {
+                let _ = self.draw_osd(video, grid, stale);
+            }
             if let Some(c) = self.outline {
                 self.draw_outline(video, c)?;
             }
@@ -508,6 +597,31 @@ impl Renderer {
             }
             m.widthIncludingTrailingWhitespace
         }
+    }
+
+    /// Flight controller OSD overlay (MSP DisplayPort grid), fitted inside `r` keeping the 2:3 glyph aspect ratio.
+    /// Drawn at reduced opacity when `stale` (radio link lost) so last-known GPS/battery stays readable.
+    fn draw_osd(&mut self, r: D2D_RECT_F, grid: &OsdGrid, stale: bool) -> windows::core::Result<()> {
+        let Some(target) = self.target.clone() else {
+            return Ok(());
+        };
+        let blink_off = !stale
+            && (std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() / 500)
+                .unwrap_or(0)
+                & 1)
+                != 0;
+        draw_osd_on_dc(
+            &self.dc,
+            &self.dw,
+            &target,
+            &mut self.osd_atlases,
+            r,
+            grid,
+            stale,
+            blink_off,
+        )
     }
 
     /// The link warning: a frame inside the edge of the video (so it covers no bar and no panel).

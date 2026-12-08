@@ -100,7 +100,7 @@ pub struct Stats {
     pk: VecDeque<Pk>,
     miss: VecDeque<f64>,
     crc: VecDeque<f64>,
-    blk: VecDeque<(f64, bool)>,  // (t, lost)
+    blk: VecDeque<(f64, bool)>, // (t, lost)
     rep: VecDeque<f64>,
     rebuilt: VecDeque<f64>,
     /// the newest noise scan's estimate on the link's channels: (t, dBm)

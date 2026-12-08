@@ -24,6 +24,7 @@
 
 #include "camera.h"
 #include "options.h"
+#include "osd.h"
 #include "radio_link.h"
 
 #ifndef HZ_GIT
@@ -147,6 +148,10 @@ static void usage(void) {
         "                     in a row is rebuilt too (recovery waits ~D times longer). The video bitrate is scaled\n"
         "                     to K/(K+M) of the link. Default 8,4 (any 4 of 12 packets may be lost); off: every\n"
         "                     packet carries video\n"
+        "  --osd              read flight controller OSD (MSP DisplayPort, 115200 8N1) over UART and embed in video\n"
+        "                     (default device: /dev/ttyS4 on Luckfox, /dev/ttyAMA0 on Pi)\n"
+        "  --osd-dev PATH     UART device for MSP DisplayPort OSD (implies --osd)\n"
+        "  --osd-hz N         max active OSD refresh rate in Hz (1..8, default 5)\n"
         "  --version          print hz_vtx's version and exit (the RP2350's identity: service.sh id)\n");
 }
 
@@ -155,18 +160,22 @@ static int parse(int argc, char **argv, opts_t *o) {
                   .height = 320, .fps = 30, .util = 1.0, .keyint = 60, .header_every = 2.0, .low = 0,
                   .lead_ms = 4.0, .max_backlog = 4 * HZ_SHARD,
                   .fec_k = 8, .fec_m = 4, .fec_d = 1, .prio = 20, .min_qp = 10, .max_qp = 51, .min_iqp = 44, .max_iqp = 44, .col_w = 16, .col_every = 3, .col_qp = 48, .iq_dir = "/oem/usr/share/iqfiles",
-                  .mirror = 1, .flip = 1, .tx_power = HZ_NO_PWR, .ctl = "/run/hz_vtx.ctl", .preset = "superfast", .x265_extra = ""};
+                  .mirror = 1, .flip = 1, .tx_power = HZ_NO_PWR, .ctl = "/run/hz_vtx.ctl", .preset = "superfast", .x265_extra = "",
+                  .osd_hz = 5};
 #ifdef HZ_PI
     /* the Pi's defaults; the service's control FIFO comes from its environment (pi_image/horizon_vtx.service) */
     o->spi_hz = 4000000; o->spi_mode = 0; o->width = 288; o->height = 160; o->keyint = 120; o->util = 0.85;
     o->header_every = 1.0;
     o->col_w = 0;  /* x265 has its own intra refresh (--keyint) */
     o->ctl = getenv("HORIZON_VTX_CTL") ? getenv("HORIZON_VTX_CTL") : "/tmp/horizon_vtx.ctl";
+    o->osd_dev = "/dev/ttyAMA0";
+#else
+    o->osd_dev = "/dev/ttyS4";
 #endif
     enum { O_SPIDEV = 1000, O_SPIHZ, O_SPIMODE, O_W, O_H, O_FPS, O_CAMFPS, O_KBPS, O_UTIL, O_KEYINT, O_HDR,
            O_BACKLOG, O_LOW, O_LEAD, O_STAMP, O_MINQP, O_MAXQP, O_MINIQP, O_MAXIQP, O_PRIO, O_FRAMES,
            O_IQ, O_MIRROR, O_FLIP, O_HELP, O_TXPWR, O_CTL, O_CALL, O_VERSION, O_FREQ, O_HOP, O_FEC,
-           O_PRESET, O_X265, O_SOURCE, O_LINK, O_COLUMNS, O_COLQP };
+           O_PRESET, O_X265, O_SOURCE, O_LINK, O_COLUMNS, O_COLQP, O_OSD, O_OSDDEV, O_OSDHZ };
     static const struct option lo[] = {
         {"spi-dev", 1, 0, O_SPIDEV}, {"spi-hz", 1, 0, O_SPIHZ}, {"spi-mode", 1, 0, O_SPIMODE}, {"width", 1, 0, O_W}, {"height", 1, 0, O_H}, {"fps", 1, 0, O_FPS}, {"cam-fps", 1, 0, O_CAMFPS},
         {"kbps", 1, 0, O_KBPS}, {"util", 1, 0, O_UTIL}, {"keyint", 1, 0, O_KEYINT}, {"header-every", 1, 0, O_HDR},
@@ -180,6 +189,7 @@ static int parse(int argc, char **argv, opts_t *o) {
         {"fec", 1, 0, O_FEC}, {"preset", 1, 0, O_PRESET}, {"x265-extra", 1, 0, O_X265}, {"source", 1, 0, O_SOURCE},
         {"link", 1, 0, O_LINK}, {"refresh", 1, 0, O_KEYINT},
         {"columns", 1, 0, O_COLUMNS}, {"column-qp", 1, 0, O_COLQP},
+        {"osd", 0, 0, O_OSD}, {"osd-dev", 1, 0, O_OSDDEV}, {"osd-hz", 1, 0, O_OSDHZ},
         {0, 0, 0, 0}};
     int c;
     while ((c = getopt_long(argc, argv, "", lo, NULL)) != -1) {
@@ -227,6 +237,9 @@ static int parse(int argc, char **argv, opts_t *o) {
         case O_LINK:  /* the Pi sender's --link: only SPI is left */
             if (strcmp(optarg, "spi") && strcmp(optarg, "auto")) { fprintf(stderr, "hz: --link %s: only spi\n", optarg); return -1; }
             break;
+        case O_OSD: o->osd = 1; break;
+        case O_OSDDEV: o->osd = 1; o->osd_dev = optarg; break;
+        case O_OSDHZ: o->osd_hz = strtoul(optarg, NULL, 10); break;
         case O_FEC: {   /* "", "0" or "off" = off */
             if (!optarg[0] || !strcmp(optarg, "0") || !strcmp(optarg, "off")) { o->fec_k = 0; break; }
             int n = sscanf(optarg, "%u,%u,%u", &o->fec_k, &o->fec_m, &o->fec_d);
@@ -260,6 +273,8 @@ static int parse(int argc, char **argv, opts_t *o) {
         bad = "--hop (N 2..128, SPACING_HZ in kHz steps; needs --freq)";
     else if (o->fec_k && (o->fec_k > 16 || o->fec_m < 1 || o->fec_m > 16 || o->fec_d < 1 || o->fec_d > 8))
         bad = "--fec (K,M[,D] with 1 <= K, M <= 16, 1 <= D <= 8)";
+    else if (o->osd_hz < 1 || o->osd_hz > 8)
+        bad = "--osd-hz (1..8 Hz)";
 #ifdef HZ_PI
     else if (o->col_w) bad = "--columns (Luckfox only: on the Pi, --keyint is the x265 intra-refresh period)";
 #endif
@@ -377,9 +392,10 @@ int main(int argc, char **argv) {
     hz_link_t link;
     hz_sched_t sched;
     hz_feeder_t feeder = {0};
-    pthread_t th_poll, th_feed, th_ctl;
+    pthread_t th_poll, th_feed, th_ctl, th_osd;
     ctl_t ctl = {0};
-    int have_ctl = 0;
+    hz_osd_t osd;
+    int have_ctl = 0, have_osd = 0;
     int threads = 0, have_link = 0;
     buf_t body = {0}, headers = {0}, sent_hdr = {0};
     uint64_t total_frames = 0;
@@ -471,6 +487,10 @@ int main(int argc, char **argv) {
         ctl = (ctl_t){.link = &link, .path = o.ctl};
         if (pthread_create(&th_ctl, NULL, ctl_thread, &ctl) == 0) have_ctl = 1;
     }
+    if (o.osd && o.osd_dev && o.osd_dev[0]) {
+        hz_osd_init(&osd, o.osd_dev, o.osd_hz);
+        if (pthread_create(&th_osd, NULL, hz_osd_thread, &osd) == 0) have_osd = 1;
+    }
     /* 1 slot in 64 is the command slot; with block FEC only K of every K + M packets carry video */
     double cap_bps = HZ_SHARD * 8.0 / slot_s * 63.0 / 64.0;
     char fec_txt[48] = "no cross-packet FEC";
@@ -480,7 +500,8 @@ int main(int argc, char **argv) {
         else snprintf(fec_txt, sizeof fec_txt, "block FEC %u+%u", o.fec_k, o.fec_m);
         printf("hz: %s\n", fec_txt);
     }
-    unsigned kbps = o.kbps > 0 ? (unsigned)o.kbps : (unsigned)(o.util * cap_bps / 1000);
+    double auto_bps = o.util * cap_bps - (have_osd ? 1500.0 : 0.0);
+    unsigned kbps = o.kbps > 0 ? (unsigned)o.kbps : (unsigned)(auto_bps > 2000.0 ? auto_bps / 1000 : 2);
     if (kbps < 2) kbps = 2;
     if (have_link && slot_s < 0.015)
         printf("hz: WARNING the RP2350 uses %.1f ms slots: not the live transmitter firmware (17.54 ms)\n", slot_s * 1000);
@@ -501,7 +522,7 @@ int main(int argc, char **argv) {
     const uint64_t frame_us = 1000000u / cam.sensor_fps;
     const uint64_t min_gap_us = (uint64_t)(1e6 / o.fps) - frame_us / 2;  /* frame-rate cap, tolerant of jitter */
     uint64_t last_admit_pts = 0, frames = 0, skipped = 0, capped = 0, drained = 0, enc_bytes = 0, idr_n = 0, idr_bytes = 0;
-    double age_sum = 0, age_max = 0, enc_sum = 0, enc_max = 0, last_hdr = -1e9, last_rep = hz_now();
+    double age_sum = 0, age_max = 0, enc_sum = 0, enc_max = 0, last_hdr = -1e9, last_rep = hz_now(), last_osd_try = -1e9;
     unsigned nstat = 0;
     air_err = HZ_AIR_ERR_OTHER;  /* running: a later failure is no start-up stage */
     printf("hz: running\n");
@@ -589,6 +610,12 @@ int main(int argc, char **argv) {
             buf_add(&out, STAMP_NAL, sizeof STAMP_NAL);
             buf_add(&out, le, 8);
         }
+        if (have_osd && (!idr || now - last_osd_try >= 0.5)) {
+            last_osd_try = now;
+            uint8_t osd_nal[HZ_OSD_NAL_MAX];
+            unsigned osd_len = hz_osd_poll_nal(&osd, now, osd_nal, sizeof osd_nal);
+            if (osd_len) buf_add(&out, osd_nal, osd_len);
+        }
         buf_add(&out, AUD, sizeof AUD);
         hz_sched_push(&sched, out.p, out.n);
 
@@ -630,6 +657,15 @@ int main(int argc, char **argv) {
                    enc_max, qd, qm, ls * 500, la * 1000);
             if (have_link) printf("  RP2350: freq_hz=%u pwr=%d (half dBm), spi_errors=%llu\n", link.freq_hz, link.pwr,
                                   (unsigned long long)link.spi_errors);
+            if (have_osd) {
+                pthread_mutex_lock(&osd.lock);
+                uint64_t orx = osd.rx_frames, otx = osd.tx_msgs, ob = osd.tx_bytes;
+                unsigned ofv = osd.fc_variant;
+                osd.rx_frames = osd.tx_msgs = osd.tx_bytes = 0;
+                pthread_mutex_unlock(&osd.lock);
+                printf("  OSD: fc=%s rx_frames=%llu tx_msgs=%llu %.2f kbit/s\n", hz_osd_fc_name(ofv),
+                       (unsigned long long)orx, (unsigned long long)otx, ob * 8 / dt / 1000);
+            }
             for (unsigned i = 0; i < nev; i++) printf("  RP2350: %s\n", ev[i]);
             nstat = 0; enc_bytes = 0; idr_n = 0; idr_bytes = 0; skipped = capped = drained = 0; (void)frames;
             age_sum = age_max = enc_sum = enc_max = 0;
@@ -652,6 +688,7 @@ done:
                : "start-up error");
     }
     feeder.stop = 1;
+    if (have_osd) { osd.stop = 1; pthread_join(th_osd, NULL); }
     if (have_ctl) { ctl.stop = 1; pthread_join(th_ctl, NULL); }
     if (threads >= 2) pthread_join(th_feed, NULL);
     if (have_link && threads >= 1 && g_stop_sig && no_call) {

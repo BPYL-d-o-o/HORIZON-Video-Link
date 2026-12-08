@@ -32,10 +32,10 @@
   }
   const now = () => Date.now() / 1000;
   const start = now() - 3600;
-  let prefs = { flip: 0, out_dir: null };
+  let prefs = { flip: 0, out_dir: null, osd_enabled: true };
   let replay = null;
   const sessions = [0, 1, 2].map((i) => {
-    const s = now() - 86400 * i - 7200 - i * 1800, d = [295, 3250, 752][i];
+    const s = now() - 86400 * i - 7200 - i * 1800, d = [19, 3250, 752][i];
     return { dir: `C:\\Users\\pilot\\HorizonReceiver\\flight_${i}`, name: `flight_${i}`, start: s, duration: d, link_pct: [99.9, 99.96, 100][i],
       problems: [1, 2, 0][i], bytes: [2.1e6, 22e6, 5e6][i], replayable: i !== 2, rssi_median: -83, rssi_min: -91, frames: d * 30, lost: [28, 61, 0][i] };
   });
@@ -50,29 +50,45 @@
     return { summary: s, problems: problems.slice(0, s.problems), time, series: series.filter((x) => x[1].some((v) => v != null)) };
   }
   let cameraRotation = 0;
+  const noiseAt = (t) => ({
+    lo_hz: 858000000, step_hz: 1000000, auto: true, full: false, updated: t - 0.4,
+    dbm: Array.from({ length: 21 }, (_, i) => -107 + wave(t + i * 7, 1, 3) + (i === 6 ? 5 : i === 10 ? 3 : 0)),
+    p5: Array.from({ length: 21 }, (_, i) => -111 + wave(t + i * 7, 1, 3) + (i === 6 ? 5 : i === 10 ? 3 : 0)),
+    p95: Array.from({ length: 21 }, (_, i) => -104 + wave(t + i * 7, 1, 3) + (i === 6 ? 7 : i === 10 ? 3 : 0)),
+  });
   function state() {
     const t = now();
     return {
       ground: { camera_rotation: cameraRotation, port: 'COM8', error: '', who: [['board', 'hat'], ['git', 'e7e9218e'], ['fmt', '4']], cfg: { freq_hz: 868000000, pwr_dbm: -9.5, locked: true, hop: null },
         profile: 'K profile freq_hz=868000000 hop=0,0,0 pwr=-19 saved=1 persistent=1 camera=1', ident: [t - 95, 'N0CALL'], status: '',
-        noise: { lo_hz: 858000000, step_hz: 1000000, auto: true, full: false, updated: t - 0.4,
-          dbm: Array.from({ length: 21 }, (_, i) => -107 + wave(t + i * 7, 1, 3) + (i === 6 ? 5 : i === 10 ? 3 : 0)),
-          p5: Array.from({ length: 21 }, (_, i) => -111 + wave(t + i * 7, 1, 3) + (i === 6 ? 5 : i === 10 ? 3 : 0)),
-          p95: Array.from({ length: 21 }, (_, i) => -104 + wave(t + i * 7, 1, 3) + (i === 6 ? 7 : i === 10 ? 3 : 0)) },
+        noise: noiseAt(t),
         problems: location.hash.includes('problems') ? ['COM9: Ground firmware 1234abcd is not up to date (this app: e7e9218e): update it on the setup site, Ground page'] : [] },
-      recording: null, replay, out_dir: 'C:\\Users\\pilot\\HorizonReceiver', bar: true,
+      recording: null, replay: replay && { ...replay, noise: noiseAt(replay.pos) },
+      out_dir: 'C:\\Users\\pilot\\HorizonReceiver', bar: true,
+      osd_enabled: prefs.osd_enabled !== false, osd_status: 'Betaflight 50×18 OSD',
       render: { gpu: 'test', mode: 'Hardware: Independent Flip', screen: '2560x1440', tearing: true, error: '' }, sample: sampleAt(t),
     };
   }
   const handlers = {
     set_camera_orientation: ({ degrees }) => { cameraRotation = degrees; },
     fields: () => FIELDS, state, history: ({ since }) => { const out = []; for (let t = Math.max(start, since + 0.5); t < now(); t += 0.5) out.push(sampleAt(t)); return out; },
-    sessions: () => sessions, open_flight: ({ dir }) => { const f = flight(dir); replay = { dir, name: f.summary.name, start: f.summary.start, end: f.summary.start + f.summary.duration, pos: f.summary.start + 30, playing: true, speed: 1, ended: false, error: '' }; return f; },
-    replay_control: ({ action, value }) => { if (replay && action === 'seek') replay.pos = value;
-      if (replay && action === 'play') replay.playing = true;
-      if (replay && action === 'pause') replay.playing = false;
-      if (action === 'live') replay = null; },
-    get_prefs: () => prefs, set_prefs: ({ p }) => { prefs = p; }, export_video: ({ dir }) => dir + '\\video.mp4', open_folder: () => {}, choose_out_dir: () => null, pick_flight: () => null,
+    sessions: () => sessions, open_flight: ({ dir }) => { const f = flight(dir); replay = { dir, name: f.summary.name, start: f.summary.start, end: f.summary.start + f.summary.duration, pos: f.summary.start, playing: true, speed: 1, ended: false, error: '' }; return f; },
+    replay_control: ({ action, value }) => {
+      if (action === 'live') replay = null;
+      if (!replay) return;
+      if (action === 'seek') {
+        replay.pos = Math.max(replay.start, Math.min(value, replay.end));
+        replay.ended = replay.pos === replay.end;
+        if (replay.ended) replay.playing = false;
+      }
+      if (action === 'play') {
+        if (replay.ended) replay.pos = replay.start;
+        replay.ended = false;
+        replay.playing = true;
+      }
+      if (action === 'pause') replay.playing = false;
+    },
+    get_prefs: () => prefs, set_prefs: ({ p }) => { prefs = p; }, set_osd_enabled: ({ enabled }) => { prefs.osd_enabled = !!enabled; }, export_video: ({ dir, includeOsd }) => dir + (includeOsd ? '\\video_osd.mp4' : '\\video.mp4'), open_folder: () => {}, choose_out_dir: () => null, pick_flight: () => null,
   };
   const listeners = {};
   window.__TAURI__ = {
@@ -80,7 +96,13 @@
     event: { listen: async (ev, fn) => { (listeners[ev] = listeners[ev] || []).push(fn); return () => {}; } },
   };
   setInterval(() => {
-    if (replay && replay.playing) replay.pos = Math.min(replay.end, replay.pos + 0.5);
+    if (replay?.playing) {
+      replay.pos = Math.min(replay.end, replay.pos + 0.5);
+      if (replay.pos === replay.end) {
+        replay.playing = false;
+        replay.ended = true;
+      }
+    }
     (listeners.tick || []).forEach((fn) => fn({ payload: state() }));
   }, 500);
 })();

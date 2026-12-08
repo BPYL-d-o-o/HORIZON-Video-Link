@@ -5,10 +5,12 @@
 #   W                                   -> W board=dev-air host=<serial> hz_vtx=<git> rp2354=<git> fmt=4 image=<installed image>
 #                                          boot=<start number> up=<seconds since power-up>
 #   K                                   -> K profile freq_hz=<hz> hop=<n>,<spacing_hz> pwr=<half_dbm> call=<text> saved=0|1
-#                                          rot=0|180
+#                                          rot=0|180 osd=0|1
 #   R 0|180                             camera orientation: 0 as this board is built, 180 turned round (camera mounted
 #                                          the other way up); saved in horizon_vtx.conf (--mirror --flip), applied at the
 #                                          transmitter's next start (Pair sends K right after it) -> R saved rot=<deg>
+#   O 0|1                               flight controller OSD over UART4 (MSP DisplayPort, 115200 8N1); saved in
+#                                          horizon_vtx.conf (--osd), applied at the transmitter's next start -> O saved osd=0|1
 #   K <hz> <n> <spacing_hz> <pwr_half_dbm> [callsign]
 #                                       saves it in horizon_vtx.conf (--freq --hop --tx-power --callsign), restarts the
 #                                       transmitter and waits until it runs on the plan:
@@ -41,7 +43,7 @@ profile() {
     saved=1; [ -n "$hz" ] || { saved=0; hz=$default_hz; }
     # (an older config's --hop n,spacing,dwell: the slots per channel are dropped, one packet per channel)
     hop=$(echo "${hop:-0,0}" | cut -d, -f1-2)
-    echo "K $1 freq_hz=$hz hop=$hop pwr=${pwr:-?} call=${call:--} saved=$saved rot=$(rot)"
+    echo "K $1 freq_hz=$hz hop=$hop pwr=${pwr:-?} call=${call:--} saved=$saved rot=$(rot) osd=$(osd)"
 }
 
 # hz_vtx's default sensor orientation (--mirror 1 --flip 1) is right for the boards as built; both 0 turns it round
@@ -74,6 +76,26 @@ set_rot() {
     fi
     sync
     echo "R saved rot=$(rot)"
+}
+
+osd() {
+    args | awk '{ for (i = 1; i <= NF; i++) if ($i == "--osd" || $i == "--osd-dev") { print 1; exit } } END { }' | grep -qx 1 && echo 1 || echo 0
+}
+
+set_osd() {
+    case "$1" in 0|1) ;; *) echo "C fail osd (0 or 1)"; return ;; esac
+    keep=$(args | awk '{ out = ""; for (i = 1; i <= NF; i++) { if ($i == "--osd") continue; if ($i == "--osd-dev") { i++; continue } out = out (out == "" ? "" : " ") $i } print out }')
+    new=$keep
+    [ "$1" = 1 ] && new="$keep --osd"
+    new=$(echo "$new" | sed 's/^ *//')
+    if grep -q '^HZ_ARGS=' "$conf" 2>/dev/null; then
+        sed "s|^HZ_ARGS=.*|HZ_ARGS=\"$new\"|" "$conf" >"$conf.new"
+    else
+        { cat "$conf" 2>/dev/null; echo "HZ_ARGS=\"$new\""; } >"$conf.new"
+    fi
+    mv "$conf.new" "$conf" && sync
+    logger -t horizon_pair "saved: HZ_ARGS=\"$new\""
+    echo "O saved osd=$(osd)"
 }
 
 save() {  # hz n step pwr [call]
@@ -167,6 +189,7 @@ handle() {
     W) who ;;
     K) shift; if [ $# = 0 ]; then profile profile; else save "$@"; fi ;;
     R) set_rot "${2:-}" ;;
+    O) set_osd "${2:-}" ;;
     S) sh "$share/horizon_check.sh" ;;   # self-check: CHECK lines, then CHECK result=...
     T) spitest ;;
     U) shift; update "$@" ;;

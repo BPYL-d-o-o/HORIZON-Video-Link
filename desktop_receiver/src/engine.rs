@@ -717,9 +717,52 @@ impl Stream {
 
 // access unit -> what the decoder gets
 const STAMP: [u8; 6] = [0, 0, 0, 1, 0x60, 0x01];
-/// Annex-B bytes for the decoder (the transmitter's timestamp NAL removed) and that timestamp (µs, TX clock).
-pub fn prepare_au(au: &[u8]) -> Option<(Vec<u8>, Option<u64>)> {
+const OSD_NAL: [u8; 6] = [0, 0, 0, 1, 0x62, 0x01];
+
+fn rbsp_unescape(d: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(d.len());
+    let mut zeros = 0u8;
+    for &b in d {
+        if zeros == 2 && b == 0x03 {
+            zeros = 0;
+            continue;
+        }
+        out.push(b);
+        zeros = if b == 0 { zeros.saturating_add(1) } else { 0 };
+    }
+    out
+}
+
+/// Strips the transmitter's timestamp NAL (`NAL 48`) and any OSD NALs (`NAL 49`, RBSP-escaped) from an access unit.
+/// Returns `(video_for_decoder, osd_payloads)`; `video_for_decoder` is `None` if the AU held no video NALs.
+pub fn prepare_au_with_osd(au: &[u8]) -> (Option<(Vec<u8>, Option<u64>)>, Vec<Vec<u8>>) {
     let mut au = au.to_vec();
+    let mut osd = Vec::new();
+    let mut scan = 0usize;
+    while scan + OSD_NAL.len() <= au.len() {
+        if au[scan..scan + OSD_NAL.len()] == OSD_NAL {
+            let body_start = scan + OSD_NAL.len();
+            let mut next_sc = au.len();
+            let mut k = body_start;
+            while k + 3 <= au.len() {
+                if au[k] == 0 && au[k + 1] == 0 && au[k + 2] == 1 {
+                    next_sc = if k > body_start && au[k - 1] == 0 { k - 1 } else { k };
+                    break;
+                }
+                k += 1;
+            }
+            let mut body_end = next_sc;
+            while body_end > body_start && au[body_end - 1] == 0 {
+                body_end -= 1;
+            }
+            if body_end > body_start && au[body_end - 1] == 0x80 {
+                osd.push(rbsp_unescape(&au[body_start..body_end - 1]));
+            }
+            au.drain(scan..next_sc);
+        } else {
+            scan += 1;
+        }
+    }
     let mut sent_us = None;
     if au.len() >= STAMP.len() + 8 {
         let mut j = au.len() - STAMP.len() - 8;
@@ -737,15 +780,24 @@ pub fn prepare_au(au: &[u8]) -> Option<(Vec<u8>, Option<u64>)> {
             j -= 1;
         }
     }
-    let i = (0..au.len().saturating_sub(2)).find(|&k| au[k] == 0 && au[k + 1] == 0 && au[k + 2] == 1)?;
-    let mut end = au.len();
-    while end > i && au[end - 1] == 0 {
-        end -= 1;
-    }
-    let mut data = Vec::with_capacity(1 + end - i);
-    data.push(0);
-    data.extend_from_slice(&au[i..end]);
-    Some((data, sent_us))
+    let video = (0..au.len().saturating_sub(2))
+        .find(|&k| au[k] == 0 && au[k + 1] == 0 && au[k + 2] == 1)
+        .map(|i| {
+            let mut end = au.len();
+            while end > i && au[end - 1] == 0 {
+                end -= 1;
+            }
+            let mut data = Vec::with_capacity(1 + end - i);
+            data.push(0);
+            data.extend_from_slice(&au[i..end]);
+            (data, sent_us)
+        });
+    (video, osd)
+}
+
+/// Annex-B bytes for the decoder (timestamp and OSD NALs removed) and that timestamp (µs, TX clock).
+pub fn prepare_au(au: &[u8]) -> Option<(Vec<u8>, Option<u64>)> {
+    prepare_au_with_osd(au).0
 }
 
 // receiver serial lines (radio_firmware/src/rx.c) -> stream + statistics
@@ -822,7 +874,10 @@ pub enum Line {
 
 impl Line {
     pub fn crc_failed(&self) -> bool {
-        matches!(self, Self::Packet { crc_failed: true, .. } | Self::Miss { crc_failed: true, .. })
+        matches!(
+            self,
+            Self::Packet { crc_failed: true, .. } | Self::Miss { crc_failed: true, .. }
+        )
     }
 }
 
@@ -919,7 +974,10 @@ pub fn line(text: &str, stream: &mut Stream, sink: &mut dyn StreamSink, idents: 
             .and_then(|v| v.parse::<f32>().ok())
             .filter(|v| *v != 9999.0)
             .map(|v| v / 2.0);
-        return Line::Miss { noise, crc_failed: p.get(3) == Some(&"C") };
+        return Line::Miss {
+            noise,
+            crc_failed: p.get(3) == Some(&"C"),
+        };
     }
     if let Some(rest) = text.strip_prefix("C cfg ") {
         let mut freq_hz = 0;
@@ -973,28 +1031,30 @@ pub fn line(text: &str, stream: &mut Stream, sink: &mut dyn StreamSink, idents: 
         return Line::Status(text[2..].to_string());
     }
     if c == b'N' {
-        // "N lo_hz step_hz n first flags v..." (v: 0.5 dB units, 9999 = not measured)
-        let p: Vec<&str> = text.split(' ').collect();
-        let num = |i: usize| p.get(i).and_then(|v| v.parse::<u64>().ok());
-        if let (Some(lo_hz), Some(step_hz), Some(n), Some(first), Some(flags)) =
-            (num(1), num(2), num(3), num(4), num(5))
-        {
-            let dbm: Vec<Option<f32>> = p[6..]
-                .iter()
-                .map(|v| v.parse::<f32>().ok().filter(|v| *v != 9999.0).map(|v| v / 2.0))
-                .collect();
-            if n > 0 && n <= 4096 && first as usize + dbm.len() <= n as usize {
-                return Line::Noise {
-                    lo_hz,
-                    step_hz,
-                    n: n as usize,
-                    first: first as usize,
-                    flags: flags as u32,
-                    dbm,
-                };
-            }
+        return noise_line(text);
+    }
+    Line::Other
+}
+
+/// "N lo_hz step_hz n first flags v..." (v: 0.5 dB units, 9999 = not measured).
+pub(crate) fn noise_line(text: &str) -> Line {
+    let p: Vec<&str> = text.split(' ').collect();
+    let num = |i: usize| p.get(i).and_then(|v| v.parse::<u64>().ok());
+    if let (Some(lo_hz), Some(step_hz), Some(n), Some(first), Some(flags)) = (num(1), num(2), num(3), num(4), num(5)) {
+        let dbm: Vec<Option<f32>> = p[6..]
+            .iter()
+            .map(|v| v.parse::<f32>().ok().filter(|v| *v != 9999.0).map(|v| v / 2.0))
+            .collect();
+        if n > 0 && n <= 4096 && first <= n && dbm.len() as u64 <= n - first {
+            return Line::Noise {
+                lo_hz,
+                step_hz,
+                n: n as usize,
+                first: first as usize,
+                flags: flags as u32,
+                dbm,
+            };
         }
-        return Line::Other;
     }
     Line::Other
 }

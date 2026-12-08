@@ -88,6 +88,13 @@
   </section>
   <section class="card">
     <div class="row spread">
+      <div><h2>Flight controller OSD</h2><p class="muted small" id="osd-status">No OSD data received. Optional custom .png / .mcm fonts: %APPDATA%\HorizonReceiver\fonts\</p></div>
+    </div>
+    <label class="switch"><input type="checkbox" id="f-osd" role="switch" checked><span class="track"><span class="knob"></span></span>
+      <span><b>Show OSD overlay (O)</b><span class="muted small"> · draws the flight controller's MSP DisplayPort OSD over live and replayed video</span></span></label>
+  </section>
+  <section class="card">
+    <div class="row spread">
       <div><h2>Callsign heard</h2><p class="muted">The Air unit identifies at least every 5 minutes. It is set on the setup site.</p></div>
       <div class="right"><span class="mono big" id="cs-heard">–</span><span class="small muted" id="cs-when"></span></div>
     </div>
@@ -123,6 +130,8 @@
       <button class="btn small" id="open-dir">Show in Explorer</button>
       <button class="btn small" id="change-dir">Change save location…</button>
     </div>
+    <label class="switch"><input type="checkbox" id="rec-export-osd" role="switch" checked><span class="track"><span class="knob"></span></span>
+      <span><b>Include OSD in exports</b><span class="muted small"> · upscales to 720p H.264 with sharp burned-in OSD (larger file; off = fast raw HEVC remux)</span></span></label>
     <p class="small" id="saved-status" role="status"></p>
     <div class="scroll">
       <table>
@@ -150,8 +159,8 @@
   <div class="tiles small-tiles" id="fl-tiles"></div>
   <p class="small muted mono" id="fl-versions"></p>
   <section class="card" id="fl-noise" hidden>
-    <div class="row spread wrap noise-head"><h2>Live noise level</h2><span class="small muted" id="fl-nz-state">Current Ground scan · Last 30 s</span></div>
-    <figure class="chart noise"><canvas id="fl-nz-canvas" role="img" aria-label="Current Ground noise by frequency, with 30-second median, fifth and 95th percentiles"></canvas><div class="tip" id="fl-nz-tip" hidden></div></figure>
+    <div class="row spread wrap noise-head"><h2>Live noise level</h2><span class="small muted" id="fl-nz-state">Recorded Ground scan</span></div>
+    <figure class="chart noise"><canvas id="fl-nz-canvas" role="img" aria-label="Recorded Ground noise by frequency, with 30-second median, fifth and 95th percentiles at the replay position"></canvas><div class="tip" id="fl-nz-tip" hidden></div></figure>
     <div class="small noise-legend"><span>Median</span><span>p5</span><span>p95</span><span id="fl-nz-target" class="muted"></span></div>
   </section>
   <div class="flight-body">
@@ -159,9 +168,9 @@
     <aside>
       <section class="card">
         <h2>Export video</h2>
-        <p class="muted small" id="fl-sel">Drag on the timeline to pick a part.</p>
-        <button class="btn primary" id="fl-export-sel" disabled>Export selection…</button>
-        <button class="btn" id="fl-export-all">Export whole flight…</button>
+        <label class="switch"><input type="checkbox" id="fl-export-osd" role="switch" checked><span class="track"><span class="knob"></span></span>
+          <span><b>Include OSD</b><span class="muted small"> · 720p H.264</span></span></label>
+        <button class="btn primary" id="fl-export-all">Export whole flight…</button>
         <p class="small" id="fl-export-msg" role="status"></p>
       </section>
       <section class="card">
@@ -201,6 +210,10 @@
 <div class="pop" id="graphs-pop" hidden role="dialog" aria-label="Graphs">
   <div class="row spread"><h2>Graphs</h2><button class="btn small" id="graphs-close">Done</button></div>
   <div id="graphs-list" class="checks"></div>
+  <details id="graphs-advanced" class="graphs-advanced">
+    <summary>Advanced</summary>
+    <div id="graphs-advanced-list" class="checks"></div>
+  </details>
 </div>
 
 <script src="dev-mock.js"></script>

@@ -39,4 +39,7 @@ typedef struct {
     const char *preset;        /* Pi: the x265 preset */
     const char *x265_extra;    /* Pi: more x265 settings, name=value:name=value */
     const char *source;        /* Pi: a test video instead of the camera (looped) */
+    int osd;                   /* UART MSP DisplayPort OSD enabled (115200 8N1) */
+    const char *osd_dev;       /* UART device path (NULL = /dev/ttyS4 on Luckfox, /dev/ttyAMA0 on Pi) */
+    unsigned osd_hz;           /* max active OSD update rate in Hz (1..8, default 5) */
 } opts_t;

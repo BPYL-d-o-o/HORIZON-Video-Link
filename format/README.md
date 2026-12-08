@@ -79,10 +79,24 @@ A video entry (offsets inside the entry):
 | 237..252 | the Reed-Solomon parity: 16 bytes over bytes 0..236, keyed with the link ID |
 
 **The video byte stream.** H.265 access units, one after the other. Each one is its slices, plus VPS/SPS/PPS when
-they are due or changed (with a keyframe, at most once per 2 s by default), plus an optional timestamp NAL, then an
-access unit delimiter (AUD). Packets are never padded while video waits: one packet can carry the end of one picture
-and the start of the next, so a picture's last bytes never wait for the next picture. The receiver cuts the stream
-at the AUDs.
+they are due or changed (with a keyframe, at most once per 2 s by default), plus an optional timestamp NAL (`NAL 48`,
+`00 00 00 01 60 01`) and/or optional OSD NAL (`NAL 49`, below), then an access unit delimiter (AUD). Packets are never
+padded while video waits: one packet can carry the end of one picture and the start of the next, so a picture's last
+bytes never wait for the next picture. The receiver cuts the stream at the AUDs.
+
+**OSD NAL (optional, `NAL 49`).** Flight controller OSD updates (MSP DisplayPort, terminated in `hz_vtx`) travel inside
+non-IDR access units as `00 00 00 01 62 01` followed by an RBSP-escaped payload (`00 00 00..03` → `00 00 03 00..03`), so
+they pack to their exact byte length, inherit block FEC protection, and never collide with start codes or AUDs:
+
+- byte 0: `(cols - 1) & 0x3F | (clear_all << 6)` (`cols = 1..64`, bit 7 = 0)
+- byte 1: `(rows - 1) & 0x1F | (fc_variant << 5)` (`rows = 1..32`; variant: `0` unknown, `1` BTFL, `2` INAV, `3` ARDU, `4` QUIC)
+- bytes 2..: row-grouped opcodes (`cur_row` starts at 0):
+  - `0x80..0x9F` (`100rrrrr`): select row `r` (`0..31`)
+  - `0xA0..0xBF` (`101rrrrr`): clear row `r` to blank, then select row `r`
+  - `0x00..0x3F` (`00cccccc`) + `glyph`: put 1 page-0 glyph at `(cur_row, c)`
+  - `0x40..0x7F` (`01cccccc`) + `len` (`1..64`) + `glyph[len]`: put `len` page-0 glyphs at `(cur_row, c)`
+  - `0xC0..0xFE` (`11cccccc`, `c = 0..62`) + `len` (`1..64`): erase `len` cells to blank at `(cur_row, c)`
+  - `0xFF` + `col | (page << 6)` + `len | (blink << 7)` + `glyph[len]`: extended glyphs (page `0..3`, blink, `len = 1..64`; `len = 0` erases 1 cell at `col`)
 
 **Link ID.** A 16-bit key derived from the callsign: FNV-1a over the callsign blob, folded to 16 bits, never 0. The
 transmitter's radio controller XORs it into the entry's CRC, and the matching change into the Reed-Solomon parity.

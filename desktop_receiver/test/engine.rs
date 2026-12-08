@@ -335,7 +335,10 @@ fn air_status_carries_the_radio_commit() {
     e[16..20].copy_from_slice(&0x8ea3_a987u32.to_le_bytes());
     e[20] = e[3..20].iter().fold(0x5a, |a, b| a ^ b);
     let a = air_status(&e).unwrap();
-    assert_eq!((a.state, format!("{:08x}", a.fw_git)), (AIR_VIDEO, "8ea3a987".to_string()));
+    assert_eq!(
+        (a.state, format!("{:08x}", a.fw_git)),
+        (AIR_VIDEO, "8ea3a987".to_string())
+    );
     assert_eq!(a.camera_rotation, None); // older Air frame
     e[21..23].copy_from_slice(&0xb8b3u16.to_le_bytes()); // unrelated link ID
     e[23..25].copy_from_slice(&[1, 0x5b]);
@@ -346,4 +349,28 @@ fn air_status_carries_the_radio_commit() {
     assert_eq!(air_status(&e).unwrap().camera_rotation, None);
     e[17] ^= 1;
     assert!(air_status(&e).is_none());
+}
+
+#[test]
+fn prepare_au_strips_osd_nal_and_unescapes_rbsp() {
+    // Video slice + STAMP_NAL + OSD_NAL (containing RBSP-escaped 00 00 01 sequence)
+    let mut au = vec![0, 0, 0, 1, 0x02, 0x01, 0xAA, 0xBB];
+    au.extend_from_slice(&[0, 0, 0, 1, 0x60, 0x01]);
+    au.extend_from_slice(&123_456u64.to_le_bytes());
+    au.extend_from_slice(&[0, 0, 0, 1, 0x62, 0x01, 0x31, 0x11, 0x00, 0x00, 0x03, 0x01, 0x80]);
+
+    let (video, osd) = prepare_au_with_osd(&au);
+    let (vbytes, stamp) = video.unwrap();
+    assert_eq!(vbytes, vec![0, 0, 0, 1, 0x02, 0x01, 0xAA, 0xBB]);
+    assert_eq!(stamp, Some(123_456));
+    assert_eq!(osd, vec![vec![0x31, 0x11, 0x00, 0x00, 0x01]]);
+
+    // prepare_au() delegates cleanly so export.rs gets pure video only
+    assert_eq!(prepare_au(&au), Some((vbytes, Some(123_456))));
+
+    // OSD-only AU yields None for video while still delivering the OSD payload
+    let osd_only = [0, 0, 0, 1, 0x62, 0x01, 0x71, 0x31, 0x80];
+    let (v2, o2) = prepare_au_with_osd(&osd_only);
+    assert!(v2.is_none());
+    assert_eq!(o2, vec![vec![0x71, 0x31]]);
 }

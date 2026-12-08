@@ -16,6 +16,9 @@ pub mod engine;
 mod export;
 pub mod hold;
 pub mod noise;
+pub mod osd;
+#[cfg(windows)]
+mod osd_font;
 #[cfg(windows)]
 mod render;
 pub mod replay;
@@ -30,6 +33,7 @@ mod app {
     use crate::decoder::Decoder;
     use crate::engine::{self, IdentAssembler, Line, Stream, StreamSink};
     use crate::noise::{self, Noise};
+    use crate::osd::{OsdGrid, OsdState};
     use crate::render::*;
     use crate::replay;
     use crate::session::{self, unix_now, Recorder};
@@ -147,6 +151,11 @@ mod app {
         arrival: i64,
         decoded: i64,
     }
+    #[derive(Clone, Default)]
+    struct ReplayOsd {
+        grid: Option<(OsdGrid, bool)>,
+        status: Option<String>,
+    }
     struct DecMsg {
         au: Vec<u8>,
         /// the first access unit after lost packets: its picture has grey areas until the row refresh
@@ -155,6 +164,8 @@ mod app {
         show: bool,
         live: bool,
         epoch: u64,
+        /// frame-synced replay OSD snapshot captured at this AU's timestamp (None in live mode or warm-up)
+        replay_osd: Option<ReplayOsd>,
     }
     struct Shared {
         live: Mutex<Live>,
@@ -184,6 +195,14 @@ mod app {
         last_picture: AtomicU64,
         /// "why is there no picture?" over the video (diag.rs): (title, explanation)
         notice: Mutex<Option<(String, String)>>,
+        /// flight controller OSD overlay (MSP DisplayPort over NAL 49)
+        osd_enabled: AtomicBool,
+        live_osd: Mutex<OsdState>,
+        replay_osd: Mutex<ReplayOsd>,
+    }
+
+    fn default_true() -> bool {
+        true
     }
 
     /// What the Settings window changes that outlives the app: %APPDATA%\HorizonReceiver\settings.json.
@@ -195,6 +214,9 @@ mod app {
         out_dir: Option<String>,
         /// the middle of the monitor the video was last on (desktop coordinates): it starts there again
         monitor: Option<(i32, i32)>,
+        /// show flight controller OSD overlay when present
+        #[serde(default = "default_true")]
+        osd_enabled: bool,
     }
     impl Default for Prefs {
         fn default() -> Self {
@@ -202,6 +224,7 @@ mod app {
                 flip: 0,
                 out_dir: None,
                 monitor: None,
+                osd_enabled: true,
             }
         }
     }
@@ -232,8 +255,10 @@ mod app {
             let _ = std::fs::create_dir_all(d);
         }
         let _ = std::fs::write(&path, serde_json::to_vec_pretty(&p).unwrap_or_default());
+        let osd_enabled = p.osd_enabled;
         *PREFS.lock().unwrap() = Some(p);
         if let Some(sh) = SHARED.get() {
+            sh.osd_enabled.store(osd_enabled, Ordering::Relaxed);
             sh.bar_dirty.store(true, Ordering::Relaxed);
             sh.cv.notify_all();
         }
@@ -698,10 +723,23 @@ mod app {
                     start_pending_record();
                     let showing_live = !sh.replaying.load(Ordering::Relaxed);
                     for (au, after_gap) in sink.aus.drain(..) {
+                        let (video, osd_msgs) = engine::prepare_au_with_osd(&au);
+                        if !osd_msgs.is_empty() {
+                            let mut st = sh.live_osd.lock().unwrap();
+                            let mut changed = false;
+                            for msg in &osd_msgs {
+                                changed |= st.apply(msg, t);
+                            }
+                            drop(st);
+                            if changed && showing_live {
+                                sh.bar_dirty.store(true, Ordering::Relaxed);
+                                sh.cv.notify_all();
+                            }
+                        }
                         if !showing_live {
                             continue; // a replay has the viewer
                         }
-                        if let Some((data, _sent)) = engine::prepare_au(&au) {
+                        if let Some((data, _sent)) = video {
                             let epoch = sh.epoch.load(Ordering::Relaxed);
                             let _ = sh.dec_tx.send(DecMsg {
                                 au: data,
@@ -710,6 +748,7 @@ mod app {
                                 show: true,
                                 live: true,
                                 epoch,
+                                replay_osd: None,
                             });
                         }
                     }
@@ -727,25 +766,45 @@ mod app {
         let mut hold = crate::hold::Hold::default();
         let mut gap = false; // a loss whose picture has not been shown yet
         for m in rx {
-            if m.epoch < epoch {
-                continue; // from a source no longer shown (before a seek or a switch)
+            let cur_epoch = sh.epoch.load(Ordering::Relaxed);
+            if m.epoch < epoch || m.epoch < cur_epoch {
+                continue; // from a source or seek no longer shown
             }
             if m.epoch > epoch || dec.is_none() {
-                // a new source: the decoder starts over, so nothing of the old one is predicted from
+                // a new source or seek: start a fresh decoder context without reloading the DLL
                 epoch = m.epoch;
                 hold = crate::hold::Hold::default();
-                dec = match Decoder::load() {
-                    Ok(d) => Some(d),
-                    Err(e) => {
-                        sh.live.lock().unwrap().error = e;
-                        return;
-                    }
+                gap = false;
+                let res = match dec.as_mut() {
+                    Some(d) => d.reset(),
+                    None => Decoder::load().map(|d| {
+                        dec = Some(d);
+                    }),
                 };
+                if let Err(e) = res {
+                    sh.live.lock().unwrap().error = e;
+                    return;
+                }
+            }
+            if m.au.is_empty() {
+                if m.show && !m.live && m.epoch >= sh.epoch.load(Ordering::Relaxed) {
+                    if let Some(rosd) = m.replay_osd {
+                        *sh.replay_osd.lock().unwrap() = rosd;
+                        sh.bar_dirty.store(true, Ordering::Relaxed);
+                        sh.cv.notify_all();
+                    }
+                }
+                continue;
             }
             let d = dec.as_mut().unwrap();
             let t0 = qpc();
             if !d.send(&m.au) && m.live {
                 sh.live.lock().unwrap().stats.decode_error();
+            }
+            if !m.show {
+                // Seek warm-up: decode reference frames, skip scalar YUV->BGRA copy and Hold.
+                d.drain();
+                continue;
             }
             gap |= m.after_gap;
             if let Some((w, h)) = d.picture(&mut px) {
@@ -761,22 +820,26 @@ mod app {
                         .unwrap()
                         .stats
                         .frame(unix_now(), m.au.len(), qpc_ms(done - t0));
+                    sh.last_picture.store(unix_now().to_bits(), Ordering::Relaxed);
                 }
-                if m.show {
-                    if m.live {
-                        sh.last_picture.store(unix_now().to_bits(), Ordering::Relaxed);
-                    }
-                    {
-                        let mut l = sh.latest.lock().unwrap();
-                        std::mem::swap(&mut l.px, &mut px);
-                        l.w = w;
-                        l.h = h;
-                        l.arrival = m.arrival;
-                        l.decoded = done;
-                        l.seq += 1;
-                    }
-                    sh.cv.notify_all();
+                if m.epoch < sh.epoch.load(Ordering::Relaxed) {
+                    continue; // superseded while decoding
                 }
+                if !m.live {
+                    if let Some(rosd) = m.replay_osd {
+                        *sh.replay_osd.lock().unwrap() = rosd;
+                    }
+                }
+                {
+                    let mut l = sh.latest.lock().unwrap();
+                    std::mem::swap(&mut l.px, &mut px);
+                    l.w = w;
+                    l.h = h;
+                    l.arrival = m.arrival;
+                    l.decoded = done;
+                    l.seq += 1;
+                }
+                sh.cv.notify_all();
             }
         }
     }
@@ -873,9 +936,7 @@ mod app {
             }
         }
     }
-    unsafe extern "system" fn panel_proc(
-        hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize,
-    ) -> LRESULT {
+    unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
         let result = unsafe { DefSubclassProc(hwnd, msg, wp, lp) };
         if msg == WM_WINDOWPOSCHANGING && panel_open() {
             if let Some(rect) = panel_rect() {
@@ -917,12 +978,43 @@ mod app {
                 }
                 place_panel(&panel);
                 let _ = panel.show();
+                // If render_thread already promoted the video window to HWND_TOPMOST before ownership
+                // was attached, place the panel in the same band above it so the first open is never buried.
+                if let (Ok(h), true) = (panel.hwnd(), video != 0) {
+                    unsafe {
+                        let video_topmost =
+                            (GetWindowLongW(HWND(video as _), GWL_EXSTYLE) & WS_EX_TOPMOST.0 as i32) != 0;
+                        let z = if video_topmost { HWND_TOPMOST } else { HWND_TOP };
+                        let _ = SetWindowPos(
+                            HWND(h.0 as _),
+                            Some(z),
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                        );
+                    }
+                }
                 let _ = panel.set_focus();
             } else {
                 let restore_focus = panel
                     .hwnd()
                     .is_ok_and(|h| unsafe { GetForegroundWindow() == HWND(h.0 as _) });
                 let _ = panel.hide();
+                if let Ok(h) = panel.hwnd() {
+                    unsafe {
+                        let _ = SetWindowPos(
+                            HWND(h.0 as _),
+                            Some(HWND_NOTOPMOST),
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                        );
+                    }
+                }
                 if restore_focus && video != 0 {
                     unsafe {
                         let _ = PostMessageW(Some(HWND(video as _)), WM_APP_FOCUS, WPARAM(0), LPARAM(0));
@@ -960,8 +1052,10 @@ mod app {
             let _ = r.tx.send(replay::Cmd::Stop);
         }
         sh.replaying.store(false, Ordering::Relaxed);
+        *sh.replay_osd.lock().unwrap() = ReplayOsd::default();
         sh.epoch.fetch_add(1, Ordering::Relaxed);
         sh.bar_dirty.store(true, Ordering::Relaxed);
+        sh.cv.notify_all();
         if let Some(w) = WINDOW.get() {
             let _ = w.emit("replay-closed", ());
         }
@@ -1019,21 +1113,40 @@ mod app {
                 recovered: 0,
             };
             let mut my_epoch = 0u64;
+            let mut osd = OsdState::default();
             let sh2 = sh.clone();
-            let sink: replay::Sink = Box::new(move |text, _t, show, fresh| {
+            let sink: replay::Sink = Box::new(move |text, t, video, show, fresh| {
                 if !sh2.replaying.load(Ordering::Relaxed) {
-                    return;
+                    return false;
                 }
                 if fresh {
-                    // a seek (or the start): the stream and the decoder start over
+                    // A seek (or the start): stream, decoder, and local OSD rebuild from a clean slate
+                    // without touching the currently displayed frame/OSD until the target picture is ready.
                     my_epoch = sh2.epoch.fetch_add(1, Ordering::Relaxed) + 1;
                     let link = stream.link;
                     stream = Stream::default();
                     stream.link = link;
+                    osd.reset();
                 }
                 engine::line(text, &mut stream, &mut collect, &mut idents);
+                let mut emitted = false;
                 for (au, after_gap) in collect.aus.drain(..) {
-                    if let Some((data, _)) = engine::prepare_au(&au) {
+                    let (video_au, osd_msgs) = engine::prepare_au_with_osd(&au);
+                    let mut osd_changed = false;
+                    for msg in &osd_msgs {
+                        osd_changed |= osd.apply(msg, t);
+                    }
+                    if !video {
+                        continue; // earlier OSD-only warm-up window: rebuild OSD without touching the H.265 decoder
+                    }
+                    let snap = show.then(|| ReplayOsd {
+                        grid: osd.active_grid(t).map(|(g, s)| (g.clone(), s)),
+                        status: osd.status_text(t),
+                    });
+                    if let Some((data, _)) = video_au {
+                        if show {
+                            emitted = true;
+                        }
                         let _ = sh2.dec_tx.send(DecMsg {
                             au: data,
                             after_gap,
@@ -1041,9 +1154,21 @@ mod app {
                             show,
                             live: false,
                             epoch: my_epoch,
+                            replay_osd: snap,
+                        });
+                    } else if show && osd_changed {
+                        let _ = sh2.dec_tx.send(DecMsg {
+                            au: Vec::new(),
+                            after_gap: false,
+                            arrival: qpc(),
+                            show: true,
+                            live: false,
+                            epoch: my_epoch,
+                            replay_osd: snap,
                         });
                     }
                 }
+                emitted
             });
             std::thread::spawn(move || replay::run(rx, state, cmds, sink));
             sh.bar_shown.store(true, Ordering::Relaxed);
@@ -1091,6 +1216,11 @@ mod app {
             sh.bar_dirty.store(true, Ordering::Relaxed);
             sh.cv.notify_all();
         }
+    }
+    fn toggle_osd() {
+        let mut p = prefs();
+        p.osd_enabled = !p.osd_enabled;
+        save_prefs(p);
     }
     fn replaying() -> bool {
         SHARED.get().is_some_and(|s| s.replaying.load(Ordering::Relaxed))
@@ -1168,6 +1298,8 @@ mod app {
                     toggle_record();
                 } else if key == b'S' as u16 {
                     toggle_settings();
+                } else if key == b'O' as u16 {
+                    toggle_osd();
                 } else if rp && key == VK_SPACE.0 {
                     replay_cmd(replay::Cmd::Toggle);
                 } else if rp && key == VK_LEFT.0 {
@@ -1305,7 +1437,8 @@ mod app {
         let len = unsafe { GetClassNameW(hwnd, &mut class) };
         let class = &class[..len.max(0) as usize];
         let is_class = |name: &str| class.iter().copied().eq(name.encode_utf16());
-        is_class("Shell_TrayWnd") || is_class("Shell_SecondaryTrayWnd")
+        is_class("Shell_TrayWnd")
+            || is_class("Shell_SecondaryTrayWnd")
             || (include_desktop && (is_class("Progman") || is_class("WorkerW")))
     }
 
@@ -1313,7 +1446,9 @@ mod app {
         unsafe {
             let mut cursor = hwnd;
             for _ in 0..64 {
-                let Ok(above) = GetWindow(cursor, GW_HWNDPREV) else { break };
+                let Ok(above) = GetWindow(cursor, GW_HWNDPREV) else {
+                    break;
+                };
                 if IsWindowVisible(above).as_bool()
                     && MonitorFromWindow(above, MONITOR_DEFAULTTONULL) == monitor
                     && shell_window(above, false)
@@ -1336,6 +1471,19 @@ mod app {
             }
         };
         VIDEO.store(hwnd.0 as isize, Ordering::Relaxed);
+        // Attach panel ownership as soon as the video window exists so the first HWND_TOPMOST
+        // transition promotes the Settings panel together with its owner.
+        if let Some(w) = WINDOW.get() {
+            let panel = w.clone();
+            let v = hwnd.0 as isize;
+            let _ = w.run_on_main_thread(move || {
+                if let Ok(h) = panel.hwnd() {
+                    unsafe {
+                        SetWindowLongPtrW(HWND(h.0 as _), GWLP_HWNDPARENT, v);
+                    }
+                }
+            });
+        }
         if SHOT.get().is_none() {
             focus_window(hwnd);
         }
@@ -1392,9 +1540,10 @@ mod app {
                     GetWindowThreadProcessId(foreground, Some(&mut foreground_pid));
                     let topmost = settings_open
                         && (foreground_pid == std::process::id()
-                            || (panel_topmost && (foreground.0.is_null()
-                                || shell_window(foreground, true)
-                                || MonitorFromWindow(foreground, MONITOR_DEFAULTTONULL) != monitor)));
+                            || (panel_topmost
+                                && (foreground.0.is_null()
+                                    || shell_window(foreground, true)
+                                    || MonitorFromWindow(foreground, MONITOR_DEFAULTTONULL) != monitor)));
                     let check_order = topmost && checked_taskbar.elapsed() >= Duration::from_millis(125);
                     if check_order {
                         checked_taskbar = std::time::Instant::now();
@@ -1482,6 +1631,20 @@ mod app {
                 0.0
             };
             r.notice = sh.notice.lock().unwrap().clone();
+            let osd_grid = if sh.osd_enabled.load(Ordering::Relaxed) {
+                if sh.replaying.load(Ordering::Relaxed) {
+                    sh.replay_osd.lock().unwrap().grid.clone()
+                } else {
+                    sh.live_osd
+                        .lock()
+                        .unwrap()
+                        .active_grid(unix_now())
+                        .map(|(g, s)| (g.clone(), s))
+                }
+            } else {
+                None
+            };
+            let osd_ref = osd_grid.as_ref().map(|(g, s)| (g, *s));
             if let Some((path, after)) = SHOT.get() {
                 if started.elapsed().as_secs_f64() >= *after {
                     // --shot: this frame to the file, then exit
@@ -1492,7 +1655,7 @@ mod app {
                     } else {
                         Some((px.as_slice(), size.0, size.1))
                     };
-                    let ok = r.present(pic, bar.as_ref()).is_ok() && path.is_file();
+                    let ok = r.present(pic, bar.as_ref(), osd_ref).is_ok() && path.is_file();
                     println!(
                         "{} shot {}",
                         if ok { "RESULT PASS" } else { "RESULT FAIL" },
@@ -1510,7 +1673,7 @@ mod app {
                     } else {
                         Some((px.as_slice(), last_size.0, last_size.1))
                     };
-                    let _ = r.present(pic, bar.as_ref());
+                    let _ = r.present(pic, bar.as_ref(), osd_ref);
                     *BUTTONS.lock().unwrap() = r.buttons.clone();
                 }
                 continue;
@@ -1526,6 +1689,7 @@ mod app {
                     Some((px.as_slice(), w, h))
                 },
                 bar.as_ref(),
+                osd_ref,
             ) {
                 Ok(_) => {
                     let t = qpc();
@@ -1574,6 +1738,8 @@ mod app {
         replay: Option<replay::State>,
         out_dir: String,
         bar: bool,
+        osd_enabled: bool,
+        osd_status: Option<String>,
         render: RenderInfo,
         sample: Option<Sample>,
     }
@@ -1583,7 +1749,10 @@ mod app {
         let ground = {
             let l = sh.live.lock().unwrap();
             Ground {
-                camera_rotation: l.air.filter(|(t, _)| unix_now() - t < 5.0).and_then(|(_, a)| a.camera_rotation),
+                camera_rotation: l
+                    .air
+                    .filter(|(t, _)| unix_now() - t < 5.0)
+                    .and_then(|(_, a)| a.camera_rotation),
                 port: l.port.clone(),
                 error: l.error.clone(),
                 who: l.who.clone(),
@@ -1607,6 +1776,11 @@ mod app {
             .unwrap()
             .as_ref()
             .map(|r| r.state.lock().unwrap().clone());
+        let osd_status = if sh.replaying.load(Ordering::Relaxed) {
+            sh.replay_osd.lock().unwrap().status.clone()
+        } else {
+            sh.live_osd.lock().unwrap().status_text(unix_now())
+        };
         AppState {
             ground,
             recording,
@@ -1614,6 +1788,8 @@ mod app {
             replay,
             out_dir: session::out_dir().to_string_lossy().into_owned(),
             bar: sh.bar_shown.load(Ordering::Relaxed),
+            osd_enabled: sh.osd_enabled.load(Ordering::Relaxed),
+            osd_status,
             render: sh.render.lock().unwrap().clone(),
             sample,
         }
@@ -1955,8 +2131,13 @@ mod app {
         if !live.cfg.as_ref().is_some_and(|c| c.locked) {
             return Err("Connect to the Air unit first.".into());
         }
-        if !live.profile.as_deref().is_some_and(|p| p.split_whitespace().any(|v| v == "camera=1"))
-            || !live.air.is_some_and(|(t, a)| unix_now() - t < 5.0 && a.camera_rotation.is_some())
+        if !live
+            .profile
+            .as_deref()
+            .is_some_and(|p| p.split_whitespace().any(|v| v == "camera=1"))
+            || !live
+                .air
+                .is_some_and(|(t, a)| unix_now() - t < 5.0 && a.camera_rotation.is_some())
         {
             return Err("Camera orientation is unavailable with this radio or firmware.".into());
         }
@@ -2035,14 +2216,16 @@ mod app {
         }
     }
     #[tauri::command]
-    fn export_video(dir: String, from: f64, to: f64) -> String {
+    fn export_video(dir: String, from: f64, to: f64, include_osd: Option<bool>) -> String {
+        let include_osd = include_osd.unwrap_or(false);
         let d = std::path::PathBuf::from(&dir);
         let name = |t: f64| {
             chrono::DateTime::from_timestamp(t as i64, 0)
                 .map(|x| x.with_timezone(&chrono::Local).format("%H%M%S").to_string())
                 .unwrap_or_default()
         };
-        let out = d.join(format!("video_{}-{}.mp4", name(from), name(to)));
+        let suffix = if include_osd { "_osd" } else { "" };
+        let out = d.join(format!("video_{}-{}{suffix}.mp4", name(from), name(to)));
         let out_s = out.to_string_lossy().into_owned();
         let o2 = out_s.clone();
         std::thread::spawn(move || {
@@ -2056,7 +2239,7 @@ mod app {
                     }
                 }
             };
-            let r = crate::export::export(&d, from, to, &out, &mut progress);
+            let r = crate::export::export(&d, from, to, &out, include_osd, &mut progress);
             if let Some(w) = WINDOW.get() {
                 let _ = w.emit(
                     "export",
@@ -2104,7 +2287,12 @@ mod app {
                 let _ = AllowSetForegroundWindow(shell);
             }
             ShellExecuteW(
-                Some(HWND(owner.0 as _)), w!("open"), file, args, PCWSTR::null(), SW_SHOWNORMAL,
+                Some(HWND(owner.0 as _)),
+                w!("open"),
+                file,
+                args,
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
             )
         };
         if result.0 as isize <= 32 {
@@ -2115,6 +2303,12 @@ mod app {
     #[tauri::command]
     fn toggle_bar() {
         set_bar(!bar_shown());
+    }
+    #[tauri::command]
+    fn set_osd_enabled(enabled: bool) {
+        let mut p = prefs();
+        p.osd_enabled = enabled;
+        save_prefs(p);
     }
     /// Developer: injected packet loss, `percent` 0..90, `burst` average length in slots (1 = independent losses).
     #[tauri::command]
@@ -2208,14 +2402,31 @@ mod app {
     #[cfg(test)]
     #[test]
     fn shell_geometry_changes_keep_settings_docked() {
-        let dock = RECT { left: -1920, top: 108, right: -1020, bottom: 1080 };
-        let mut snap = WINDOWPOS { x: -960, y: 0, cx: 960, cy: 1040, ..Default::default() };
+        let dock = RECT {
+            left: -1920,
+            top: 108,
+            right: -1020,
+            bottom: 1080,
+        };
+        let mut snap = WINDOWPOS {
+            x: -960,
+            y: 0,
+            cx: 960,
+            cy: 1040,
+            ..Default::default()
+        };
         keep_panel_docked(&mut snap, dock);
         assert_eq!((snap.x, snap.y, snap.cx, snap.cy), (-1920, 108, 900, 972));
 
-        let mut z_order_only = WINDOWPOS { flags: SWP_NOMOVE | SWP_NOSIZE, ..Default::default() };
+        let mut z_order_only = WINDOWPOS {
+            flags: SWP_NOMOVE | SWP_NOSIZE,
+            ..Default::default()
+        };
         keep_panel_docked(&mut z_order_only, dock);
-        assert_eq!((z_order_only.x, z_order_only.y, z_order_only.cx, z_order_only.cy), (0, 0, 0, 0));
+        assert_eq!(
+            (z_order_only.x, z_order_only.y, z_order_only.cx, z_order_only.cy),
+            (0, 0, 0, 0)
+        );
     }
 
     #[cfg(test)]
@@ -2344,6 +2555,7 @@ mod app {
                 export_video,
                 open_folder,
                 toggle_bar,
+                set_osd_enabled,
                 close_settings,
                 quit,
                 get_prefs,
@@ -2396,6 +2608,9 @@ mod app {
                     alert: Mutex::new((0, String::new())),
                     last_picture: AtomicU64::new(0),
                     notice: Mutex::new(None),
+                    osd_enabled: AtomicBool::new(prefs().osd_enabled),
+                    live_osd: Mutex::new(OsdState::default()),
+                    replay_osd: Mutex::new(ReplayOsd::default()),
                 });
                 let _ = SHARED.set(sh.clone());
                 let _ = WINDOW.set(win.clone());

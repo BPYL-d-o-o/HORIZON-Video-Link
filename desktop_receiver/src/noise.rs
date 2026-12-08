@@ -23,6 +23,21 @@ pub struct Noise {
 pub const KEEP_S: f64 = 30.0;
 
 impl Noise {
+    /// The published curves, without the samples used to compute them.
+    pub(crate) fn snapshot(&self) -> Self {
+        Self {
+            lo_hz: self.lo_hz,
+            step_hz: self.step_hz,
+            auto: self.auto,
+            full: self.full,
+            dbm: self.dbm.clone(),
+            p5: self.p5.clone(),
+            p95: self.p95.clone(),
+            hist: Vec::new(),
+            updated: self.updated,
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn add(&mut self, lo_hz: u64, step_hz: u64, n: usize, first: usize, flags: u32, dbm: &[Option<f32>], t: f64) {
         if lo_hz != self.lo_hz || step_hz != self.step_hz || n != self.dbm.len() {

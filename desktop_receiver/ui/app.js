@@ -4,10 +4,15 @@
 const T = window.__TAURI__;
 const invoke = (cmd, args) => T.core.invoke(cmd, args);
 const $ = (id) => document.getElementById(id);
-const C = { accent: '#8fc6e5', grid: '#2a3f4d', axis: '#7f95a2', ink: '#f7f9f8', warn: '#f2b84b', bad: '#ff8a7e', sel: 'rgba(143,198,229,0.12)', probBand: 'rgba(242,184,75,0.10)' };
+const C = { accent: '#8fc6e5', grid: '#2a3f4d', axis: '#7f95a2', ink: '#f7f9f8', warn: '#f2b84b', bad: '#ff8a7e', probBand: 'rgba(242,184,75,0.10)' };
 const MONO = '11px "Cascadia Mono", Consolas, monospace';
 // Keep these fields in recordings and summaries while leaving them out of the graph picker.
 const HIDDEN = new Set(['display_ms', 'latency_ms', 'rssi_dbm', 'pps']);
+const ADVANCED_GRAPHS = new Set([
+  'data_pps', 'filler_pps', 'miss_ps', 'crc_ps',
+  'blocks_ok_ps', 'blocks_lost_ps', 'block_loss_pct', 'repaired_ps', 'fec_rebuilt_ps',
+  'fps', 'video_kbps', 'decode_ms', 'foff_hz', 'timing_us',
+]);
 const MEDIAN_NOISE = 'noise_scan_dbm';
 const LIVE_NOISE = { key: 'live_noise_level', label: 'Live noise level', unit: 'by frequency' };
 const DEFAULTS = {
@@ -22,7 +27,7 @@ let st = null;               // the last AppState
 let liveRange = 120;
 let flight = null;           // the opened flight (session::Flight)
 let flightDir = null;
-let sel = null;              // [t0, t1] selection on the timeline
+let openedReplayDir = null;  // tracks a replay opened locally before the next 500 ms tick arrives
 let tickAt = 0;              // performance.now() of the last tick, for the replay cursor between ticks
 
 const fmtNum = (v, d = 0) => (v == null || !isFinite(v)) ? '–' : v.toFixed(d).replace('-', '−');
@@ -163,6 +168,7 @@ document.addEventListener('keydown', (e) => {
     case 's': invoke('close_settings'); break;
     case 'r': invoke('record'); break;
     case 'h': invoke('toggle_bar'); break;
+    case 'o': if (st) invoke('set_osd_enabled', { enabled: !st.osd_enabled }); break;
     case 'q': invoke('quit'); break;
   }
 });
@@ -170,7 +176,9 @@ $('close').addEventListener('click', () => invoke('close_settings'));
 function openGraphs(page) {
   graphsFor = page;
   const on = new Set(chosen(page));
-  const list = $('graphs-list'); list.innerHTML = '';
+  const list = $('graphs-list'), advancedList = $('graphs-advanced-list');
+  list.replaceChildren();
+  advancedList.replaceChildren();
   const options = page === 'flight'
     ? FIELDS.flatMap(f => f.key === MEDIAN_NOISE ? [f, LIVE_NOISE] : [f])
     : FIELDS;
@@ -179,13 +187,17 @@ function openGraphs(page) {
     const l = document.createElement('label');
     l.innerHTML = `<input type="checkbox"${on.has(f.key) ? ' checked' : ''}><span></span><span class="u"></span>`;
     l.children[1].textContent = f.label; l.children[2].textContent = f.unit;
-    l.firstChild.addEventListener('change', () => {
-      const keys = [...list.querySelectorAll('input')].map((c, i) => c.checked ? c.dataset.k : null).filter(Boolean);
-      setChosen(graphsFor, keys); buildLiveCharts(); redraw();
+    const checkbox = l.firstElementChild;
+    checkbox.addEventListener('change', () => {
+      if (checkbox.checked) on.add(f.key);
+      else on.delete(f.key);
+      setChosen(page, options.filter(option => on.has(option.key)).map(option => option.key));
+      buildLiveCharts();
+      redraw();
     });
-    l.firstChild.dataset.k = f.key;
-    list.appendChild(l);
+    (ADVANCED_GRAPHS.has(f.key) ? advancedList : list).appendChild(l);
   }
+  $('graphs-advanced').open = false;
   $('graphs-pop').hidden = false;
   (list.querySelector('input') || $('graphs-close')).focus();
 }
@@ -411,6 +423,10 @@ function drawLink() {
   $('lk-problems').innerHTML = '';
   for (const t of gr.problems || []) { const d = document.createElement('div'); d.className = 'problem-row'; d.textContent = t; $('lk-problems').appendChild(d); }
   if ((gr.problems || []).length) { $('lk-dot').className = 'dot bad'; }
+  $('f-osd').checked = st.osd_enabled !== false;
+  $('osd-status').textContent = st.osd_status
+    ? `${st.osd_status}. Optional custom .png / .mcm fonts: %APPDATA%\\HorizonReceiver\\fonts\\`
+    : 'No OSD data received. Optional custom .png / .mcm fonts: %APPDATA%\\HorizonReceiver\\fonts\\';
   if (gr.ident) {
     $('cs-heard').textContent = gr.ident[1];
     $('cs-when').textContent = `heard ${clock(gr.ident[0], true)}` + (gr.ident[1] === 'N0CALL' ? ' · debugging default' : '');
@@ -429,6 +445,9 @@ async function waitForLink(test, failure) {
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
 }
+$('f-osd').addEventListener('change', () => {
+  invoke('set_osd_enabled', { enabled: $('f-osd').checked });
+});
 $('lk-apply').addEventListener('click', async () => {
   const m = $('lk-msg'), linked = st?.ground.cfg?.locked;
   if (applyingLink || !st?.ground.port) return;
@@ -553,24 +572,25 @@ function drawFlightNoise() {
   const section = $('fl-noise');
   section.hidden = !chosen('flight').includes(LIVE_NOISE.key);
   if (section.hidden) return;
-  const ground = st?.ground;
-  const nz = ground?.port ? ground.noise : null;
-  const age = nz ? Math.max(0, Date.now() / 1000 - nz.updated) : 0;
-  const source = nz?.full ? 'Ground full scan' : 'Current Ground scan';
+  const replay = st?.replay?.dir === flightDir ? st.replay : null;
+  const nz = replay?.noise;
+  const age = nz ? Math.max(0, replay.pos - nz.updated) : 0;
   $('fl-nz-state').textContent = nz
-    ? `${source} · Last 30 s${age >= 5 ? ` · Updated ${mmss(age)} ago` : ''}`
-    : 'Current Ground scan';
+    ? `Recorded Ground scan · Last 30 s${age >= 5 ? ` · Last scan ${mmss(age)} before playhead` : ''}`
+    : 'Recorded Ground scan';
   const target = nz ? noiseTarget(nz.lo_hz) : null;
   $('fl-nz-target').hidden = target == null;
   $('fl-nz-target').textContent = target == null ? '' : `Target ${target} dBm`;
-  drawNoiseSpectrum($('fl-nz-canvas'), nz, target, ground?.port ? 'Waiting for a Ground noise scan' : 'Connect a Ground receiver to see live noise');
+  const empty = replay ? 'No noise scan at this point in the recording'
+    : flight?.summary.replayable ? 'Play the recording to see its noise scan' : 'No packet capture for this flight';
+  drawNoiseSpectrum($('fl-nz-canvas'), nz, target, empty, replay?.pos);
 }
-function drawNoiseSpectrum(cv, nz, target, empty) {
+function drawNoiseSpectrum(cv, nz, target, empty, at = Date.now() / 1000) {
   const { g, W, H } = canvasCtx(cv);
   const L = 44, R = W - 10, Tp = 24, B = H - 34;
   const n = nz?.dbm.length ?? 0;
   const lo = nz ? nz.lo_hz / 1e6 : 0, step = nz ? nz.step_hz / 1e6 : 1, hi = lo + (n - 1) * step;
-  const fresh = nz && Date.now() / 1000 - nz.updated < 5;
+  const fresh = nz && at - nz.updated < 5;
   const tip = cv.nextElementSibling;
   g.font = MONO; g.textBaseline = 'middle';
   const ax = NZ_AXIS;
@@ -696,6 +716,17 @@ function drawRec() {
   if (!!r !== drawRec.was) { drawRec.was = !!r; if (!r && current() === 'recordings') setTimeout(loadSessions, 300); }
 }
 const exporting = {}; // dir -> text
+let exportOsd = (() => {
+  try { return localStorage.getItem('export.osd') !== '0'; } catch (_) { return true; }
+})();
+function setExportOsd(on) {
+  exportOsd = !!on;
+  $('rec-export-osd').checked = exportOsd;
+  $('fl-export-osd').checked = exportOsd;
+  try { localStorage.setItem('export.osd', exportOsd ? '1' : '0'); } catch (_) {}
+}
+setExportOsd(exportOsd);
+['rec-export-osd', 'fl-export-osd'].forEach((id) => $(id).addEventListener('change', (e) => setExportOsd(e.target.checked)));
 async function loadSessions() {
   let list;
   try { list = await invoke('sessions'); }
@@ -726,8 +757,8 @@ async function loadSessions() {
 async function exportVideo(dir, from, to) {
   if (exporting[dir]) return;
   exporting[dir] = 'Exporting…';
-  exportFeedback(dir, 'Starting export…', true);
-  try { await invoke('export_video', { dir, from, to }); }
+  exportFeedback(dir, exportOsd ? 'Starting 720p OSD export…' : 'Starting export…', true);
+  try { await invoke('export_video', { dir, from, to, includeOsd: exportOsd }); }
   catch (e) {
     delete exporting[dir];
     exportFeedback(dir, 'Could not export: ' + e, false);
@@ -737,7 +768,7 @@ function exportFeedback(dir, message, ok) {
   msg($('saved-status'), message, ok);
   if (flightDir === dir) {
     msg($('fl-export-msg'), message, ok);
-    showSel();
+    $('fl-export-all').disabled = !flight.summary.replayable || !!exporting[dir];
   }
   for (const b of document.querySelectorAll('button[data-dir]')) {
     if (b.dataset.dir !== dir) continue;
@@ -768,7 +799,8 @@ T.event.listen('export', (e) => {
 // ---- Flight: the opened session's statistics, one lane per chosen graph, the replay's cursor across all of them
 async function openFlight(dir, loaded) {
   try { flight = loaded || await invoke('open_flight', { dir }); } catch (e) { msg($('saved-status'), 'Could not open recording: ' + e, false); return; }
-  flightDir = dir; sel = null;
+  flightDir = dir;
+  openedReplayDir = flight.summary.replayable ? dir : null;
   $('nav-flight').hidden = false;
   const s = flight.summary;
   $('fl-title').textContent = `Flight ${day(s.start)} ${clock(s.start)}`;
@@ -797,17 +829,18 @@ async function openFlight(dir, loaded) {
     b.addEventListener('click', () => seek(Math.max(s.start, p.start - 3)));
     pb.appendChild(b);
   }
-  $('fl-export-all').disabled = !s.replayable || !!exporting[dir]; $('fl-export-sel').disabled = true;
+  $('fl-export-all').disabled = !s.replayable || !!exporting[dir];
   $('fl-action-status').textContent = '';
-  $('fl-sel').textContent = s.replayable ? 'Drag on the timeline to pick a part.' : 'This session has statistics only, no packets: nothing to replay or export.';
   $('fl-export-msg').textContent = '';
   location.hash = '#flight'; show();
 }
 async function controlFlight(action) {
   try {
-    if (action === 'play' && st?.replay?.dir !== flightDir) {
+    if (action === 'play' && st?.replay?.dir !== flightDir && openedReplayDir !== flightDir) {
       await invoke('open_flight', { dir: flightDir });
+      openedReplayDir = flightDir;
     }
+    if (action === 'live') openedReplayDir = null;
     await invoke('replay_control', { action, value: null });
     $('fl-action-status').textContent = '';
   } catch (e) { $('fl-action-status').textContent = String(e); }
@@ -825,37 +858,27 @@ function replayPos() {
   return Math.min(p, r.end);
 }
 async function seek(t) {
-  if (!st || !st.replay || st.replay.dir !== flightDir) { await invoke('open_flight', { dir: flightDir }); }
+  if (st?.replay?.dir !== flightDir && openedReplayDir !== flightDir) {
+    await invoke('open_flight', { dir: flightDir });
+    openedReplayDir = flightDir;
+  }
   await invoke('replay_control', { action: 'seek', value: t });
   if (st && st.replay) { st.replay.pos = t; tickAt = performance.now(); }
 }
-let flHover = null, drag = null;
+let flHover = null;
 const cvF = $('fl-canvas');
-function flX() { return cvF._x; }
-cvF.addEventListener('mousedown', (e) => { if (flX()) drag = { x0: e.offsetX, t0: flX().inv(e.offsetX) }; });
-cvF.addEventListener('mousemove', (e) => {
-  if (!flX()) return;
+cvF.addEventListener('click', (e) => {
+  if (!cvF._x || !flight?.summary.replayable) return;
   const [a, b] = flightRange();
-  flHover = Math.max(a, Math.min(b, flX().inv(e.offsetX)));
-  if (drag && Math.abs(e.offsetX - drag.x0) > 4) { const t = flHover; sel = [Math.min(drag.t0, t), Math.max(drag.t0, t)]; showSel(); }
+  seek(Math.max(a, Math.min(b, cvF._x.inv(e.offsetX))));
+});
+cvF.addEventListener('mousemove', (e) => {
+  if (!cvF._x) return;
+  const [a, b] = flightRange();
+  flHover = Math.max(a, Math.min(b, cvF._x.inv(e.offsetX)));
   drawFlight();
 });
 cvF.addEventListener('mouseleave', () => { flHover = null; drawFlight(); });
-window.addEventListener('mouseup', (e) => {
-  if (!drag) return;
-  const moved = Math.abs(e.offsetX - drag.x0) > 4 && e.target === cvF;
-  if (!moved && e.target === cvF && flight.summary.replayable) { sel = null; showSel(); seek(Math.max(flightRange()[0], drag.t0)); }
-  drag = null; drawFlight();
-});
-function showSel() {
-  const s = flight.summary;
-  const busy = !!exporting[flightDir];
-  $('fl-export-all').disabled = !s.replayable || busy;
-  if (!sel || sel[1] - sel[0] < 1) { $('fl-sel').textContent = s.replayable ? 'Drag on the timeline to pick a part.' : $('fl-sel').textContent; $('fl-export-sel').disabled = true; return; }
-  $('fl-sel').innerHTML = `Selected: <span class="mono">${mmss(sel[0] - s.start)} – ${mmss(sel[1] - s.start)}</span> (${Math.round(sel[1] - sel[0])} s)`;
-  $('fl-export-sel').disabled = !s.replayable || busy;
-}
-$('fl-export-sel').addEventListener('click', () => sel && exportVideo(flightDir, sel[0], sel[1]));
 $('fl-export-all').addEventListener('click', () => { const [a, b] = flightRange(); exportVideo(flightDir, a, b); });
 
 function drawFlight() {
@@ -863,7 +886,7 @@ function drawFlight() {
   const s = flight.summary, [a, b] = flightRange();
   const r = st && st.replay && st.replay.dir === flightDir ? st.replay : null;
   $('fl-play').disabled = !s.replayable;
-  const playLabel = r?.playing ? 'Pause replay' : 'Play in viewer';
+  const playLabel = r?.playing ? 'Pause replay' : r?.ended ? 'Replay from start' : 'Play in viewer';
   if ($('fl-play').textContent !== playLabel) $('fl-play').textContent = playLabel;
   $('fl-live').disabled = !st?.replay;
   $('fl-sub').textContent = `${mmss(s.duration)} · ` + (r ? (r.error ? r.error : r.ended ? 'ended in the viewer' : r.playing ? `playing in the viewer${r.speed !== 1 ? ' at ' + r.speed + '×' : ''}` : 'paused in the viewer')
@@ -881,7 +904,6 @@ function drawFlight() {
     g.fillStyle = C.probBand; g.fillRect(x(p.start), Tp, Math.max(3, x(p.end) - x(p.start)), B - Tp);
     g.fillStyle = C.warn; g.fillRect(x(p.start) - 2, 0, 4, 9);
   }
-  if (sel) { g.fillStyle = C.sel; g.fillRect(x(sel[0]), Tp, x(sel[1]) - x(sel[0]), B - Tp); }
   const laneH = (B - Tp) / Math.max(1, keys.length);
   const tipRows = [];
   const hi = flHover != null ? nearest(flight.time, flHover) : -1;
@@ -923,12 +945,12 @@ function drawFlight() {
   }
   // hover: crosshair and every lane's value
   const tip = $('fl-tip');
-  if (hi >= 0 && !drag) {
+  if (hi >= 0) {
     const px = x(flight.time[hi]);
     g.strokeStyle = 'rgba(247,249,248,0.35)'; g.lineWidth = 1; g.setLineDash([3, 3]); g.beginPath(); g.moveTo(px + .5, Tp); g.lineTo(px + .5, B); g.stroke(); g.setLineDash([]);
     const prob = flight.problems.find((p) => flight.time[hi] >= p.start - 1 && flight.time[hi] <= p.end + 1);
     tipAt(tip, cvF.parentElement, px + cvF.offsetLeft, Tp + 60, `<b>${mmss(flight.time[hi] - a)}</b> <span class="faint">${clock(flight.time[hi], true)}</span>${tipRows.join('')}` +
-      (prob ? `<div class="warn-t" style="margin-top:4px"></div>` : '') + (s.replayable ? '<div class="faint" style="margin-top:4px">click: play from here · drag: select</div>' : ''));
+      (prob ? `<div class="warn-t" style="margin-top:4px"></div>` : '') + (s.replayable ? '<div class="faint" style="margin-top:4px">Click to seek</div>' : ''));
     if (prob) tip.querySelector('.warn-t').textContent = prob.text;
   } else tip.hidden = true;
 }
@@ -958,6 +980,6 @@ function onState(s) {
   onState(await invoke('state'));
   T.event.listen('tick', (e) => onState(e.payload));
   T.event.listen('flight-opened', (e) => openFlight(e.payload.dir, e.payload.flight));
-  T.event.listen('replay-closed', () => { if (st) st.replay = null; drawFlight(); });
+  T.event.listen('replay-closed', () => { openedReplayDir = null; if (st) st.replay = null; drawFlight(); });
   show(); animate();
 })().catch((e) => { document.body.insertAdjacentHTML('afterbegin', `<p style="color:#ff8a7e;padding:20px">${e}</p>`); });

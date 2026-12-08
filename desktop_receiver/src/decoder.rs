@@ -2,7 +2,7 @@
 //! (decoder/native/build_native.sh). The executable carries it (build.rs) and writes it out once to
 //! %LOCALAPPDATA%\HorizonReceiver\decoder; a hz_decoder.dll next to the executable is used instead when present
 //! (a development build, or a user's own build of the library: FFmpeg is LGPL).
-use libloading::{Library, Symbol};
+use libloading::Library;
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -59,61 +59,94 @@ type Send = unsafe extern "C" fn(*mut c_void, *const u8, i32) -> i32;
 type Receive = unsafe extern "C" fn(*mut c_void, *mut i32, *mut i32) -> i32;
 type CopyBgra = unsafe extern "C" fn(*const c_void, *mut u8, i32);
 
-pub struct Decoder {
+struct DecoderApi {
     _lib: Library,
-    handle: *mut c_void,
+    new: New,
     free: Free,
     send: Send,
     receive: Receive,
     copy: CopyBgra,
 }
-// The handle is only used from the decode thread that owns the Decoder.
-unsafe impl std::marker::Send for Decoder {}
+// Function pointers from a permanently loaded DLL live for 'static and are safe to share across threads.
+unsafe impl Sync for DecoderApi {}
+unsafe impl std::marker::Send for DecoderApi {}
 
-impl Decoder {
-    pub fn load() -> Result<Decoder, String> {
+fn decoder_api() -> Result<&'static DecoderApi, String> {
+    static API: OnceLock<Result<DecoderApi, String>> = OnceLock::new();
+    API.get_or_init(|| {
         let path = dll_path()?;
         unsafe {
             let lib = Library::new(&path).map_err(|e| format!("cannot load {}: {e}", path.display()))?;
-            let new: Symbol<New> = lib.get(b"decoder_new").map_err(|e| e.to_string())?;
+            let new = *lib.get::<New>(b"decoder_new").map_err(|e| e.to_string())?;
             let free = *lib.get::<Free>(b"decoder_free").map_err(|e| e.to_string())?;
             let send = *lib.get::<Send>(b"decoder_send").map_err(|e| e.to_string())?;
             let receive = *lib.get::<Receive>(b"decoder_receive").map_err(|e| e.to_string())?;
             let copy = *lib.get::<CopyBgra>(b"decoder_copy_bgra").map_err(|e| e.to_string())?;
-            let handle = new();
-            if handle.is_null() {
-                return Err("decoder_new failed".into());
-            }
-            Ok(Decoder {
+            Ok(DecoderApi {
                 _lib: lib,
-                handle,
+                new,
                 free,
                 send,
                 receive,
                 copy,
             })
         }
+    })
+    .as_ref()
+    .map_err(Clone::clone)
+}
+
+pub struct Decoder {
+    api: &'static DecoderApi,
+    handle: *mut c_void,
+}
+// The handle is only used from the decode thread that owns the Decoder.
+unsafe impl std::marker::Send for Decoder {}
+
+impl Decoder {
+    pub fn load() -> Result<Decoder, String> {
+        let api = decoder_api()?;
+        let handle = unsafe { (api.new)() };
+        if handle.is_null() {
+            return Err("decoder_new failed".into());
+        }
+        Ok(Decoder { api, handle })
     }
-    /// One access unit (Annex-B). Then `picture()` for the newest decoded picture, if any.
+    /// Starts a fresh FFmpeg decoder context without unloading/reloading `hz_decoder.dll` (fast seeks).
+    pub fn reset(&mut self) -> Result<(), String> {
+        let next = unsafe { (self.api.new)() };
+        if next.is_null() {
+            return Err("decoder_new failed".into());
+        }
+        let old = std::mem::replace(&mut self.handle, next);
+        unsafe { (self.api.free)(old) };
+        Ok(())
+    }
+    /// One access unit (Annex-B). Then `picture()` (or `drain()` while warming) for decoded pictures.
     pub fn send(&mut self, au: &[u8]) -> bool {
-        unsafe { (self.send)(self.handle, au.as_ptr(), au.len() as i32) >= 0 }
+        unsafe { (self.api.send)(self.handle, au.as_ptr(), au.len() as i32) >= 0 }
+    }
+    /// Drains any decoded picture without running YUV->BGRA conversion (used during seek warm-up).
+    pub fn drain(&mut self) -> bool {
+        let (mut w, mut h) = (0i32, 0i32);
+        unsafe { (self.api.receive)(self.handle, &mut w, &mut h) == 1 }
     }
     /// The newest picture as BGRA (width, height, pixels with pitch width*4), if a new one is ready.
     pub fn picture(&mut self, into: &mut Vec<u8>) -> Option<(u32, u32)> {
         let (mut w, mut h) = (0i32, 0i32);
         unsafe {
-            if (self.receive)(self.handle, &mut w, &mut h) != 1 || w <= 0 || h <= 0 {
+            if (self.api.receive)(self.handle, &mut w, &mut h) != 1 || w <= 0 || h <= 0 {
                 return None;
             }
             into.resize(w as usize * h as usize * 4, 0);
-            (self.copy)(self.handle, into.as_mut_ptr(), w * 4);
+            (self.api.copy)(self.handle, into.as_mut_ptr(), w * 4);
         }
         Some((w as u32, h as u32))
     }
 }
 impl Drop for Decoder {
     fn drop(&mut self) {
-        unsafe { (self.free)(self.handle) }
+        unsafe { (self.api.free)(self.handle) }
     }
 }
 

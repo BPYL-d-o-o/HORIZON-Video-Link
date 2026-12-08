@@ -66,7 +66,9 @@ step() {  # step NAME COMMAND...: PASS / FAIL (its last lines shown) / SKIP (exi
 luckfox_host() {
     lin "set -e; mkdir -p transmitter/build
          cc -O2 -Wall -Wextra -Werror transmitter/test/test_sched_dump.c -lpthread -o transmitter/build/test_sched_dump
-         python3 transmitter/test/test_swfec.py transmitter/build/test_sched_dump"
+         python3 transmitter/test/test_swfec.py transmitter/build/test_sched_dump
+         cc -O2 -Wall -Wextra -Werror transmitter/test/test_osd.c -lpthread -o transmitter/build/test_osd
+         ./transmitter/build/test_osd"
 }
 air_scripts() { lin 'set -e; for f in luckfox_image/*.sh luckfox_image/S99horizon_vtx transmitter/*.sh; do sh -n "$f"; done'; }
 pi_host() { lin "cc -O2 -Wall -Wextra -Werror -DHZ_PI -c transmitter/main.c -o /tmp/hz_pi_main.o"; }
@@ -103,7 +105,7 @@ case $what in
     site) step site site ;;
     all) step luckfox_host luckfox_host; step air_scripts air_scripts; step pi_host pi_host; step app app
          step site site; step block_fec block_fec; step parity_skip parity_skip
-         step firmware firmware air_radio hat_tx ground_unit hat_rx ;;
+         step firmware firmware air_radio micro_vtx hat_tx ground_unit hat_rx micro_vrx xiao_rx ;;
 esac
 case $what in air|pi-hat|ground-unit|hat-rx|pair) step device device ;; esac
 

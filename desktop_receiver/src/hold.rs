@@ -13,8 +13,9 @@ const GREY: std::ops::RangeInclusive<i32> = 60..=160;
 pub struct Hold {
     prev: Vec<u8>,
     size: (u32, u32),
-    /// the latest loss: holding while it is less than HOLD_MAX ago
+    /// the latest loss (wall clock for live, video seconds for offline export): holding while <= HOLD_MAX ago
     since: Option<Instant>,
+    since_s: Option<f64>,
 }
 
 /// The 8x8 block at (bx, by) if it is flat and colourless: its mean green level (for the analysis in hold_check).
@@ -44,18 +45,41 @@ fn greyish(px: &[u8], w: usize, bx: usize, by: usize) -> bool {
 impl Hold {
     /// `px`: the new picture (BGRA, w x h), changed in place where held. Returns the number of blocks held.
     pub fn frame(&mut self, px: &mut [u8], w: u32, h: u32, after_gap: bool) -> usize {
+        if after_gap {
+            self.since = Some(Instant::now());
+        }
+        let active = self.since.is_some_and(|t| t.elapsed() <= HOLD_MAX);
+        if !active {
+            self.since = None;
+        }
+        self.apply(px, w, h, active)
+    }
+
+    /// Timestamped variant for offline export where frames run faster than real time.
+    pub fn frame_at(&mut self, px: &mut [u8], w: u32, h: u32, after_gap: bool, t_s: f64) -> usize {
+        if after_gap {
+            self.since_s = Some(t_s);
+        }
+        let active = self
+            .since_s
+            .is_some_and(|s| t_s >= s && t_s - s <= HOLD_MAX.as_secs_f64());
+        if !active {
+            self.since_s = None;
+        }
+        self.apply(px, w, h, active)
+    }
+
+    fn apply(&mut self, px: &mut [u8], w: u32, h: u32, active: bool) -> usize {
         let (wu, hu) = (w as usize, h as usize);
         if self.size != (w, h) || self.prev.len() != px.len() {
             self.size = (w, h);
             self.prev = px.to_vec();
             self.since = None;
+            self.since_s = None;
             return 0;
         }
-        if after_gap {
-            self.since = Some(Instant::now());
-        }
         let mut held = 0;
-        if self.since.is_some_and(|t| t.elapsed() <= HOLD_MAX) {
+        if active {
             for by in 0..hu / B {
                 for bx in 0..wu / B {
                     if greyish(px, wu, bx, by) {
@@ -67,8 +91,6 @@ impl Hold {
                     }
                 }
             }
-        } else {
-            self.since = None;
         }
         self.prev.copy_from_slice(px);
         held
