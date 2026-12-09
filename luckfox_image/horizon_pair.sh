@@ -6,9 +6,11 @@
 #                                          boot=<start number> up=<seconds since power-up>
 #   K                                   -> K profile freq_hz=<hz> hop=<n>,<spacing_hz> pwr=<half_dbm> call=<text> saved=0|1
 #                                          rot=0|180 osd=0|1
-#   R 0|180                             camera orientation: 0 as this board is built, 180 turned round (camera mounted
+#   R 0|180 [restart]                   camera orientation: 0 as this board is built, 180 turned round (camera mounted
 #                                          the other way up); saved in horizon_vtx.conf (--mirror --flip), applied at the
-#                                          transmitter's next start (Pair sends K right after it) -> R saved rot=<deg>
+#                                          transmitter's next start (Pair sends K right after it) -> R saved rot=<deg>;
+#                                          with "restart" it restarts the transmitter now, on the radio's own saved plan
+#                                          (never the config's: an over-the-air change is kept) -> ... restarted=0|1
 #   O 0|1                               flight controller OSD over UART4 (MSP DisplayPort, 115200 8N1); saved in
 #                                          horizon_vtx.conf (--osd), applied at the transmitter's next start -> O saved osd=0|1
 #   K <hz> <n> <spacing_hz> <pwr_half_dbm> [callsign]
@@ -75,7 +77,15 @@ set_rot() {
         echo "C fail saving camera orientation"; return
     fi
     sync
-    echo "R saved rot=$(rot)"
+    if [ "$2" != restart ]; then echo "R saved rot=$(rot)"; return; fi
+    rm -f /run/hz_vtx.id
+    sh "$dir/service.sh" restart >/dev/null 2>&1
+    i=0 restarted=0
+    while [ "$i" -lt 60 ]; do
+        if [ -f /run/hz_vtx.id ]; then restarted=1; break; fi
+        sleep 0.5; i=$((i + 1))
+    done
+    echo "R saved rot=$(rot) restarted=$restarted"
 }
 
 osd() {
@@ -188,7 +198,7 @@ handle() {
     case "${1:-}" in
     W) who ;;
     K) shift; if [ $# = 0 ]; then profile profile; else save "$@"; fi ;;
-    R) set_rot "${2:-}" ;;
+    R) set_rot "${2:-}" "${3:-}" ;;
     O) set_osd "${2:-}" ;;
     S) sh "$share/horizon_check.sh" ;;   # self-check: CHECK lines, then CHECK result=...
     T) spitest ;;

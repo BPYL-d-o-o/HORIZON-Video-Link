@@ -20,7 +20,19 @@ pub struct Noise {
     /// unix time of the newest measurement
     pub updated: f64,
 }
-pub const KEEP_S: f64 = 30.0;
+pub const KEEP_S: f64 = 10.0;
+
+/// Which of the scans to show: the one whose range has `freq_hz` furthest inside it (a plan's own scan range is
+/// centred on it), else the newest.
+pub fn shown(plans: &[Noise], freq_hz: Option<u64>) -> Option<usize> {
+    let newest = (0..plans.len()).max_by(|&a, &b| plans[a].updated.total_cmp(&plans[b].updated));
+    let Some(f) = freq_hz else { return newest };
+    let margin = |p: &Noise| {
+        let hi = p.lo_hz + p.step_hz * p.dbm.len().saturating_sub(1) as u64;
+        (f >= p.lo_hz && f <= hi).then(|| (f - p.lo_hz).min(hi - f))
+    };
+    (0..plans.len()).filter(|&i| margin(&plans[i]).is_some()).max_by_key(|&i| margin(&plans[i])).or(newest)
+}
 
 impl Noise {
     /// The published curves, without the samples used to compute them.
@@ -277,5 +289,22 @@ mod tests {
         let e = estimate(&f, 888_000_000, None).unwrap();
         assert!(e.full && e.dbm > -80.0);
         assert_eq!(level(&e), 0);
+    }
+}
+
+#[cfg(test)]
+mod shown_tests {
+    use super::*;
+    #[test]
+    fn the_saved_plans_range_is_shown() {
+        let mut a = Noise::default();
+        a.add(848_000_000, 1_000_000, 41, 0, 1, &[Some(-110.0)], 1.0); // 868 fixed: 848..888
+        let mut b = Noise::default();
+        b.add(868_505_000, 1_000_000, 40, 0, 1, &[Some(-110.0)], 2.0); // 888 hopping: 868.5..907.5
+        let plans = [a, b];
+        assert_eq!(shown(&plans, Some(888_000_000)), Some(1));
+        assert_eq!(shown(&plans, Some(868_000_000)), Some(0));
+        assert_eq!(shown(&plans, None), Some(1)); // the newest
+        assert_eq!(shown(&plans, Some(2_440_000_000)), Some(1));
     }
 }

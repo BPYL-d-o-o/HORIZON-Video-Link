@@ -50,7 +50,7 @@ mod app {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, GetStockObject, MonitorFromPoint, MonitorFromWindow, BLACK_BRUSH, HBRUSH, HMONITOR,
-        MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL, MONITOR_DEFAULTTOPRIMARY,
+        MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
@@ -106,7 +106,10 @@ mod app {
         profile: Option<String>,
         ident: Option<(f64, String)>,
         status: String,
-        noise: Option<Noise>,
+        /// one per scan range: a searching Ground alternates between two plans, each with its own range
+        noise_plans: Vec<Noise>,
+        /// the one shown: the saved plan's (else the newest)
+        noise: Option<usize>,
         /// the noise on the link from the newest scan: (unix time, estimate)
         noise_est: Option<(f64, noise::Estimate)>,
         lost: u64,
@@ -175,6 +178,8 @@ mod app {
         bar_shown: AtomicBool,
         bar: Mutex<Bar>,
         bar_dirty: AtomicBool,
+        /// a replay command was sent: the stats thread shows its effect at once instead of at the next tick
+        replay_kick: AtomicBool,
         /// which source the decoder follows: bumped on every switch between live and replay, and on every seek
         epoch: AtomicU64,
         replaying: AtomicBool,
@@ -217,6 +222,9 @@ mod app {
         /// show flight controller OSD overlay when present
         #[serde(default = "default_true")]
         osd_enabled: bool,
+        /// start recording once per run when the link is good (AUTO_RECORD_LQ); it runs until stopped or the app closes
+        #[serde(default = "default_true")]
+        auto_record: bool,
     }
     impl Default for Prefs {
         fn default() -> Self {
@@ -225,6 +233,7 @@ mod app {
                 out_dir: None,
                 monitor: None,
                 osd_enabled: true,
+                auto_record: true,
             }
         }
     }
@@ -477,9 +486,19 @@ mod app {
                 flags,
                 dbm,
             } => {
-                let nz = live.noise.get_or_insert_with(Noise::default);
-                nz.add(*lo_hz, *step_hz, *n, *first, *flags, dbm, t);
-                let est = live.cfg.as_ref().and_then(|c| noise::estimate(nz, c.freq_hz, c.hop));
+                live.noise_plans.retain(|p| t - p.updated < 60.0); // a plan not scanned for a minute: gone
+                let i = match live.noise_plans.iter().position(|p| (p.lo_hz, p.step_hz, p.dbm.len()) == (*lo_hz, *step_hz, *n)) {
+                    Some(i) => i,
+                    None => {
+                        live.noise_plans.push(Noise::default());
+                        live.noise_plans.len() - 1
+                    }
+                };
+                live.noise_plans[i].add(*lo_hz, *step_hz, *n, *first, *flags, dbm, t);
+                // the plan the Ground flies on: its saved profile, else what it runs now
+                let plan = live.profile.as_deref().and_then(saved_plan).or_else(|| live.cfg.as_ref().map(|c| (c.freq_hz, c.hop)));
+                live.noise = noise::shown(&live.noise_plans, plan.map(|p| p.0));
+                let est = live.noise.zip(plan).and_then(|(k, (f, h))| noise::estimate(&live.noise_plans[k], f, h));
                 if let Some(e) = est {
                     live.stats.noise_scan(t, e.dbm);
                     live.noise_est = Some((t, e));
@@ -487,6 +506,19 @@ mod app {
             }
             Line::Other => {}
         }
+    }
+
+    /// The saved plan from the Ground's profile line ("K profile freq_hz=.. hop=n,spacing_hz ..").
+    fn saved_plan(profile: &str) -> Option<(u64, Option<(u32, u64)>)> {
+        let field = |k: &str| profile.split_whitespace().find_map(|kv| kv.strip_prefix(k));
+        let freq = field("freq_hz=")?.parse().ok()?;
+        let hop = field("hop=").and_then(|h| {
+            let mut p = h.split(',');
+            let n: u32 = p.next()?.parse().ok()?;
+            let step: u64 = p.next()?.parse().ok()?;
+            (n > 1 && step > 0).then_some((n, step))
+        });
+        Some((freq, hop))
     }
 
     /// Developer tool: drops received packets in bursts (two-state Gilbert model), before the engine, so FEC,
@@ -581,8 +613,14 @@ mod app {
         loop {
             let all = grounds();
             if all.is_empty() {
-                sh.live.lock().unwrap().port = String::new();
-                sh.live.lock().unwrap().error = "No receiver: plug in the Ground".into();
+                {
+                    let mut l = sh.live.lock().unwrap();
+                    l.port = String::new();
+                    l.error = "No receiver: plug in the Ground".into();
+                    l.noise = None; // no stale scan from a Ground that is gone
+                    l.noise_plans.clear();
+                    l.noise_est = None;
+                }
                 std::thread::sleep(Duration::from_secs(1));
                 continue;
             }
@@ -620,6 +658,7 @@ mod app {
                 l.who.clear();
                 l.profile = None;
                 l.noise = None;
+                l.noise_plans.clear();
                 l.noise_est = None;
                 l.problems = problems;
                 l.fw_problem = None;
@@ -677,7 +716,11 @@ mod app {
                     Ok(n) => buf.extend_from_slice(&chunk[..n]),
                     Err(e) if e.kind() == std::io::ErrorKind::TimedOut => continue,
                     Err(e) => {
-                        sh.live.lock().unwrap().error = format!("{name} lost: {e}");
+                        let mut l = sh.live.lock().unwrap();
+                        l.error = format!("{name} lost: {e}");
+                        l.noise = None;
+                        l.noise_plans.clear();
+                        l.noise_est = None;
                         break;
                     }
                 }
@@ -844,6 +887,23 @@ mod app {
         }
     }
 
+    /// Automatic recording: link quality at least this for AUTO_RECORD_TICKS stats ticks (0.5 s each) in a row.
+    const AUTO_RECORD_LQ: f64 = 90.0;
+    const AUTO_RECORD_TICKS: u32 = 4;
+    /// set once the automatic start has happened: a recording stopped by hand is not started again
+    static AUTO_RECORDED: AtomicBool = AtomicBool::new(false);
+    fn auto_record_tick(sh: &Shared, lq: f64, good: &mut u32) {
+        *good = if lq >= AUTO_RECORD_LQ && !sh.replaying.load(Ordering::Relaxed) { *good + 1 } else { 0 };
+        if *good < AUTO_RECORD_TICKS || AUTO_RECORDED.load(Ordering::Relaxed) || !prefs().auto_record {
+            return;
+        }
+        AUTO_RECORDED.store(true, Ordering::Relaxed);
+        if sh.recorder.lock().unwrap().is_none() && !sh.rec_pending.swap(true, Ordering::Relaxed) {
+            start_pending_record();
+            sh.bar_dirty.store(true, Ordering::Relaxed);
+        }
+    }
+
     fn toggle_record() {
         let sh = sh();
         let mut r = sh.recorder.lock().unwrap();
@@ -897,13 +957,14 @@ mod app {
         sh.bar_dirty.store(true, Ordering::Relaxed);
     }
 
-    /// The Settings panel, docked on the left under the bar. A separate owned, borderless window because a web view is
-    /// always composed: closed, it is hidden and the video window is flipped straight to the screen again.
+    /// The Settings panel: a child window of the video window, on the left under the bar, so it moves with it (Win+Shift+
+    /// arrow) and the video window stays the foreground window. While it is shown the video is composed; hidden, the
+    /// video window is flipped straight to the screen again.
     static PANEL: AtomicBool = AtomicBool::new(false);
     fn panel_open() -> bool {
         PANEL.load(Ordering::Relaxed)
     }
-    /// The panel's rectangle (physical pixels) on the monitor the video window is on.
+    /// The panel's rectangle in the video window's client coordinates (physical pixels).
     fn panel_rect() -> Option<RECT> {
         let video = VIDEO.load(Ordering::Relaxed);
         if video == 0 {
@@ -913,48 +974,47 @@ mod app {
         let (w, h) = (m.right - m.left, m.bottom - m.top);
         let pw = ((w as f32 * 0.42) as i32).max(900.min(w));
         let bar = (h as f32 * BAR_SHARE).round() as i32;
-        // on the left, under the bar: where the setup site has its navigation
-        Some(RECT {
-            left: m.left,
-            top: m.top + bar,
-            right: m.left + pw,
-            bottom: m.bottom,
-        })
+        Some(RECT { left: 0, top: bar, right: pw, bottom: h })
     }
     fn place_panel(w: &tauri::WebviewWindow) {
         if let (Ok(h), Some(r)) = (w.hwnd(), panel_rect()) {
             unsafe {
                 let _ = SetWindowPos(
                     HWND(h.0 as _),
-                    None,
+                    Some(HWND_TOP),
                     r.left,
                     r.top,
                     r.right - r.left,
                     r.bottom - r.top,
-                    SWP_NOZORDER | SWP_NOACTIVATE,
+                    SWP_NOACTIVATE,
                 );
             }
         }
     }
+    const PANEL_DROP: u32 = WS_POPUP.0 | WS_CAPTION.0 | WS_THICKFRAME.0 | WS_SYSMENU.0;
+    /// Keeps the Settings window a child: tao rewrites the window style when it shows the window, and without WS_CHILD
+    /// it becomes the foreground window itself (Win+Shift+arrow then moves nothing).
     unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
-        let result = unsafe { DefSubclassProc(hwnd, msg, wp, lp) };
-        if msg == WM_WINDOWPOSCHANGING && panel_open() {
-            if let Some(rect) = panel_rect() {
-                let pos = unsafe { &mut *(lp.0 as *mut WINDOWPOS) };
-                keep_panel_docked(pos, rect);
-            }
+        if msg == WM_STYLECHANGING && wp.0 as i32 == GWL_STYLE.0 {
+            let ss = unsafe { &mut *(lp.0 as *mut STYLESTRUCT) };
+            ss.styleNew = (ss.styleNew & !PANEL_DROP) | WS_CHILD.0 | WS_CLIPSIBLINGS.0;
         }
-        result
+        unsafe { DefSubclassProc(hwnd, msg, wp, lp) }
     }
-    fn keep_panel_docked(pos: &mut WINDOWPOS, rect: RECT) {
-        // The sidebar follows the video monitor, even when the shell requests a snap layout.
-        if !pos.flags.contains(SWP_NOMOVE) {
-            pos.x = rect.left;
-            pos.y = rect.top;
-        }
-        if !pos.flags.contains(SWP_NOSIZE) {
-            pos.cx = rect.right - rect.left;
-            pos.cy = rect.bottom - rect.top;
+    /// Makes the Settings web view's window a child of the video window (once, when the video window exists).
+    fn adopt_panel(w: &tauri::WebviewWindow, video: isize) {
+        if let Ok(h) = w.hwnd() {
+            let h = HWND(h.0 as _);
+            unsafe {
+                let _ = SetWindowSubclass(h, Some(panel_proc), 1, 0);
+                let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
+                SetWindowLongPtrW(h, GWL_STYLE, ((style & !PANEL_DROP) | WS_CHILD.0 | WS_CLIPSIBLINGS.0) as isize);
+                let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+                SetWindowLongPtrW(h, GWL_EXSTYLE, (ex & !(WS_EX_APPWINDOW.0 | WS_EX_TOOLWINDOW.0)) as isize);
+                let _ = SetParent(h, Some(HWND(video as _)));
+                let _ = SetWindowPos(h, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            }
+            place_panel(w);
         }
     }
     fn set_panel(open: bool) {
@@ -970,52 +1030,16 @@ mod app {
             }
             let video = VIDEO.load(Ordering::Relaxed);
             if open {
-                // Ownership keeps the sidebar above the video and the dialog above both.
-                if let (Ok(h), true) = (panel.hwnd(), video != 0) {
-                    unsafe {
-                        SetWindowLongPtrW(HWND(h.0 as _), GWLP_HWNDPARENT, video);
-                    }
-                }
                 place_panel(&panel);
                 let _ = panel.show();
-                // If render_thread already promoted the video window to HWND_TOPMOST before ownership
-                // was attached, place the panel in the same band above it so the first open is never buried.
-                if let (Ok(h), true) = (panel.hwnd(), video != 0) {
-                    unsafe {
-                        let video_topmost =
-                            (GetWindowLongW(HWND(video as _), GWL_EXSTYLE) & WS_EX_TOPMOST.0 as i32) != 0;
-                        let z = if video_topmost { HWND_TOPMOST } else { HWND_TOP };
-                        let _ = SetWindowPos(
-                            HWND(h.0 as _),
-                            Some(z),
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                        );
-                    }
-                }
-                let _ = panel.set_focus();
-            } else {
-                let restore_focus = panel
-                    .hwnd()
-                    .is_ok_and(|h| unsafe { GetForegroundWindow() == HWND(h.0 as _) });
-                let _ = panel.hide();
                 if let Ok(h) = panel.hwnd() {
                     unsafe {
-                        let _ = SetWindowPos(
-                            HWND(h.0 as _),
-                            Some(HWND_NOTOPMOST),
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                        );
+                        let _ = SetFocus(Some(HWND(h.0 as _)));
                     }
                 }
-                if restore_focus && video != 0 {
+            } else {
+                let _ = panel.hide();
+                if video != 0 {
                     unsafe {
                         let _ = PostMessageW(Some(HWND(video as _)), WM_APP_FOCUS, WPARAM(0), LPARAM(0));
                     }
@@ -1043,17 +1067,33 @@ mod app {
         if let Some(r) = sh().replay.lock().unwrap().as_ref() {
             let _ = r.tx.send(c);
         }
+        sh().replay_kick.store(true, Ordering::Relaxed);
         sh().bar_dirty.store(true, Ordering::Relaxed);
+    }
+
+    /// No picture until the new source (live or a replay) decodes one: never the other source's last frame.
+    fn blank_video(sh: &Shared) {
+        let mut l = sh.latest.lock().unwrap();
+        l.px.clear();
+        l.w = 0;
+        l.h = 0;
+        l.seq += 1;
+        drop(l);
+        sh.cv.notify_all();
     }
 
     fn back_to_live() {
         let sh = sh();
-        if let Some(r) = sh.replay.lock().unwrap().take() {
+        let was = sh.replay.lock().unwrap().take();
+        if let Some(r) = &was {
             let _ = r.tx.send(replay::Cmd::Stop);
         }
         sh.replaying.store(false, Ordering::Relaxed);
         *sh.replay_osd.lock().unwrap() = ReplayOsd::default();
         sh.epoch.fetch_add(1, Ordering::Relaxed);
+        if was.is_some() {
+            blank_video(sh);
+        }
         sh.bar_dirty.store(true, Ordering::Relaxed);
         sh.cv.notify_all();
         if let Some(w) = WINDOW.get() {
@@ -1087,11 +1127,11 @@ mod app {
                 .iter()
                 .filter_map(|(k, l)| flight.series.iter().find(|s| s.0 == *k).map(|s| (*k, *l, s.1.clone())))
                 .collect();
-            let title = chrono::DateTime::from_timestamp(flight.summary.start as i64, 0)
-                .map(|d| {
-                    d.with_timezone(&chrono::Local)
-                        .format("Flight %-d %b %H:%M")
-                        .to_string()
+            let title = Some(flight.summary.label.clone())
+                .filter(|l| !l.is_empty())
+                .or_else(|| {
+                    chrono::DateTime::from_timestamp(flight.summary.start as i64, 0)
+                        .map(|d| d.with_timezone(&chrono::Local).format("Recording %-d %b %H:%M").to_string())
                 })
                 .unwrap_or_else(|| flight.summary.name.clone());
             *sh.replay.lock().unwrap() = Some(ReplayCtl {
@@ -1103,6 +1143,7 @@ mod app {
                 marks: flight.problems.iter().map(|p| p.start).collect(),
             });
             sh.replaying.store(true, Ordering::Relaxed);
+            blank_video(&sh);
             let mut stream = Stream::default();
             stream.link = engine::recording_link(&rx).unwrap_or(0); // the flight's own link ID
             let mut idents = IdentAssembler::default();
@@ -1277,38 +1318,57 @@ mod app {
         }
     }
 
+    /// The app's keyboard shortcuts, the one list: keys in the video window, and keys the Settings page does not use
+    /// itself (`key` command). `repeat`: auto-repeat; `from_panel`: sent by the Settings page.
+    fn on_key(key: u16, repeat: bool, from_panel: bool) {
+        // a held key acts once (H may also have just moved focus here from Settings); only the replay steps repeat
+        if repeat && key != VK_LEFT.0 && key != VK_RIGHT.0 {
+            return;
+        }
+        let rp = replaying();
+        if key == b'Q' as u16 {
+            quit_app();
+        } else if key == VK_ESCAPE.0 && panel_open() {
+            set_panel(false); // first: the bar says "(Esc)" on Back to live only while Settings is closed
+        } else if key == VK_ESCAPE.0 && rp {
+            back_to_live();
+        } else if key == b'H' as u16 || key == VK_ESCAPE.0 {
+            set_bar(!bar_shown());
+        } else if key == b'R' as u16 {
+            toggle_record();
+        } else if key == b'S' as u16 {
+            toggle_settings();
+        } else if key == b'O' as u16 {
+            toggle_osd();
+        } else if rp && key == VK_SPACE.0 {
+            replay_cmd(replay::Cmd::Toggle);
+        } else if rp && key == VK_LEFT.0 {
+            replay_cmd(replay::Cmd::Step(-10.0));
+        } else if rp && key == VK_RIGHT.0 {
+            replay_cmd(replay::Cmd::Step(10.0));
+        } else if !from_panel && !bar_shown() {
+            set_bar(true); // any other key: the bar back
+        }
+    }
+
+    /// A key from the Settings page (its KeyboardEvent.key), for `on_key`.
+    #[tauri::command]
+    fn key(key: String, repeat: bool) {
+        let vk = match key.as_str() {
+            "Escape" => VK_ESCAPE.0,
+            " " => VK_SPACE.0,
+            "ArrowLeft" => VK_LEFT.0,
+            "ArrowRight" => VK_RIGHT.0,
+            k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphabetic() => k.as_bytes()[0].to_ascii_uppercase() as u16,
+            _ => return,
+        };
+        on_key(vk, repeat, true);
+    }
+
     unsafe extern "system" fn video_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         match msg {
             WM_KEYDOWN => {
-                let key = wp.0 as u16;
-                // H may have just moved focus here from Settings. Ignore its auto-repeat.
-                if key == b'H' as u16 && lp.0 & (1 << 30) != 0 {
-                    return LRESULT(0);
-                }
-                let rp = replaying();
-                if key == b'Q' as u16 {
-                    quit_app();
-                } else if key == VK_ESCAPE.0 && rp {
-                    back_to_live(); // as the bar's "Back to live (Esc)" says, also with the panel open
-                } else if key == VK_ESCAPE.0 && panel_open() {
-                    set_panel(false);
-                } else if key == b'H' as u16 || key == VK_ESCAPE.0 {
-                    set_bar(!bar_shown());
-                } else if key == b'R' as u16 {
-                    toggle_record();
-                } else if key == b'S' as u16 {
-                    toggle_settings();
-                } else if key == b'O' as u16 {
-                    toggle_osd();
-                } else if rp && key == VK_SPACE.0 {
-                    replay_cmd(replay::Cmd::Toggle);
-                } else if rp && key == VK_LEFT.0 {
-                    replay_cmd(replay::Cmd::Step(-10.0));
-                } else if rp && key == VK_RIGHT.0 {
-                    replay_cmd(replay::Cmd::Step(10.0));
-                } else if !bar_shown() {
-                    set_bar(true); // any other key: the bar back
-                }
+                on_key(wp.0 as u16, lp.0 & (1 << 30) != 0, false);
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
@@ -1432,35 +1492,6 @@ mod app {
         }
     }
 
-    fn shell_window(hwnd: HWND, include_desktop: bool) -> bool {
-        let mut class = [0u16; 32];
-        let len = unsafe { GetClassNameW(hwnd, &mut class) };
-        let class = &class[..len.max(0) as usize];
-        let is_class = |name: &str| class.iter().copied().eq(name.encode_utf16());
-        is_class("Shell_TrayWnd")
-            || is_class("Shell_SecondaryTrayWnd")
-            || (include_desktop && (is_class("Progman") || is_class("WorkerW")))
-    }
-
-    fn taskbar_covers_viewer(hwnd: HWND, monitor: HMONITOR) -> bool {
-        unsafe {
-            let mut cursor = hwnd;
-            for _ in 0..64 {
-                let Ok(above) = GetWindow(cursor, GW_HWNDPREV) else {
-                    break;
-                };
-                if IsWindowVisible(above).as_bool()
-                    && MonitorFromWindow(above, MONITOR_DEFAULTTONULL) == monitor
-                    && shell_window(above, false)
-                {
-                    return true;
-                }
-                cursor = above;
-            }
-        }
-        false
-    }
-
     // Presents the newest picture at once.
     fn render_thread(sh: Arc<Shared>) {
         let hwnd = match video_window() {
@@ -1471,18 +1502,10 @@ mod app {
             }
         };
         VIDEO.store(hwnd.0 as isize, Ordering::Relaxed);
-        // Attach panel ownership as soon as the video window exists so the first HWND_TOPMOST
-        // transition promotes the Settings panel together with its owner.
         if let Some(w) = WINDOW.get() {
             let panel = w.clone();
             let v = hwnd.0 as isize;
-            let _ = w.run_on_main_thread(move || {
-                if let Ok(h) = panel.hwnd() {
-                    unsafe {
-                        SetWindowLongPtrW(HWND(h.0 as _), GWLP_HWNDPARENT, v);
-                    }
-                }
-            });
+            let _ = w.run_on_main_thread(move || adopt_panel(&panel, v));
         }
         if SHOT.get().is_none() {
             focus_window(hwnd);
@@ -1505,8 +1528,6 @@ mod app {
         let Some(mut r) = start(hwnd) else { return };
         let mut monitor = monitor_of(hwnd).0;
         let mut last_size = (0u32, 0u32);
-        let mut panel_topmost = false;
-        let mut checked_taskbar = std::time::Instant::now();
         let mut frame_log = FRAME_LOG
             .get()
             .and_then(|p| std::fs::File::create(p).ok())
@@ -1529,39 +1550,6 @@ mod app {
                 while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
                     let _ = TranslateMessage(&m);
                     DispatchMessageW(&m);
-                }
-            }
-            // Explorer may raise the taskbar again without a focus change after Settings opens.
-            let settings_open = panel_open();
-            if settings_open || panel_topmost {
-                unsafe {
-                    let foreground = GetForegroundWindow();
-                    let mut foreground_pid = 0;
-                    GetWindowThreadProcessId(foreground, Some(&mut foreground_pid));
-                    let topmost = settings_open
-                        && (foreground_pid == std::process::id()
-                            || (panel_topmost
-                                && (foreground.0.is_null()
-                                    || shell_window(foreground, true)
-                                    || MonitorFromWindow(foreground, MONITOR_DEFAULTTONULL) != monitor)));
-                    let check_order = topmost && checked_taskbar.elapsed() >= Duration::from_millis(125);
-                    if check_order {
-                        checked_taskbar = std::time::Instant::now();
-                    }
-                    if (panel_topmost != topmost || (check_order && taskbar_covers_viewer(hwnd, monitor)))
-                        && SetWindowPos(
-                            hwnd,
-                            Some(if topmost { HWND_TOPMOST } else { HWND_NOTOPMOST }),
-                            0,
-                            0,
-                            0,
-                            0,
-                            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
-                        )
-                        .is_ok()
-                    {
-                        panel_topmost = topmost;
-                    }
                 }
             }
             // the window fills the monitor it is on; another monitor: drawn by that monitor's GPU
@@ -1679,6 +1667,9 @@ mod app {
                 continue;
             }
             sh.bar_dirty.store(false, Ordering::Relaxed);
+            if px.is_empty() {
+                r.clear_video(); // switched between live and replay
+            }
             last_size = (w, h);
             r.wait_ready(100);
             let before = qpc();
@@ -1760,7 +1751,7 @@ mod app {
                 profile: l.profile.clone(),
                 ident: l.ident.clone(),
                 status: l.status.clone(),
-                noise: l.noise.clone(),
+                noise: l.noise.and_then(|k| l.noise_plans.get(k).cloned()),
                 noise_estimate: l.noise_est.as_ref().map(|x| x.1.clone()),
                 problems: l.fw_problem.iter().chain(l.problems.iter()).cloned().collect(),
             }
@@ -1805,35 +1796,29 @@ mod app {
             }
         };
         let g = &st.ground;
-        let product = "Ground";
-        let mut detail = if g.error.is_empty() {
-            format!("{product} · {}", g.port)
-        } else {
-            g.error.clone()
-        };
-        if !g.problems.is_empty() {
-            // errors first, so they are seen
-            detail = format!("{}  ·  {detail}", g.problems.join("  ·  "));
+        let mut parts: Vec<String> = g.problems.clone(); // errors first, so they are seen
+        if !g.error.is_empty() {
+            parts.push(g.error.clone());
+        } else if g.port.is_empty() {
+            parts.push("No Ground connected".into());
         }
         if let Some(c) = &g.cfg {
-            detail += &format!(
-                "  ·  {:.3} MHz{}  ·  LR2021 {} dBm",
+            parts.push(format!(
+                "{:.3} MHz{}  ·  TX {} dBm",
                 c.freq_hz as f64 / 1e6,
                 if c.locked { "" } else { " (searching)" },
                 c.pwr_dbm
-            );
+            ));
         }
-        if let Some((t, call)) = &g.ident {
-            let at = chrono::DateTime::from_timestamp(*t as i64, 0)
-                .map(|d| d.with_timezone(&chrono::Local).format("%H:%M").to_string())
-                .unwrap_or_default();
-            detail += &format!("  ·  callsign {call}, heard {at}");
-        }
+        let mut detail = parts.join("  ·  ");
         let (rep, lost, fec) = {
             let l = sh().live.lock().unwrap();
             (l.repaired, l.lost, l.fec_recovered)
         };
-        detail += &format!("  ·  repaired {rep} · lost {lost}");
+        if !detail.is_empty() {
+            detail += "  ·  ";
+        }
+        detail += &format!("repaired {rep} · lost {lost}");
         if fec > 0 {
             detail += &format!(" · rebuilt {fec} (block FEC)");
         }
@@ -1890,7 +1875,7 @@ mod app {
         let detail = if !st.error.is_empty() {
             st.error.clone()
         } else {
-            format!("at {}:  {}", mmss(st.pos - st.start), at.join("  ·  "))
+            at.join("  ·  ")
         };
         Some(Bar {
             stats: Vec::new(),
@@ -2039,15 +2024,33 @@ mod app {
     fn stats_thread(sh: Arc<Shared>, win: WebviewWindow) {
         let mut next = unix_now();
         let mut alerter = Alerter::new();
+        let mut last: Option<Sample> = None;
+        let mut auto_good = 0u32;
         loop {
             next += 0.5;
-            let wait = next - unix_now();
-            if wait > 0.0 {
-                std::thread::sleep(Duration::from_secs_f64(wait));
-            } else {
-                next = unix_now();
+            // Between ticks: after a replay command, the bar and the pages get the new replay state (playing, position)
+            // within ~30 ms, from the last sample (no new one: the history keeps one per 0.5 s).
+            loop {
+                let wait = next - unix_now();
+                if wait <= 0.0 {
+                    next = unix_now().max(next);
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs_f64(wait.min(0.01)));
+                if sh.replay_kick.swap(false, Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(25)); // the replay thread applies it within ~20 ms
+                    if let Some(sample) = &last {
+                        if let Some(bar) = replay_bar(sample) {
+                            *sh.bar.lock().unwrap() = bar;
+                            sh.bar_dirty.store(true, Ordering::Relaxed);
+                        }
+                    }
+                    let rs = sh.replay.lock().unwrap().as_ref().map(|r| r.state.lock().unwrap().clone());
+                    let _ = win.emit("replay-state", rs);
+                }
             }
             let sample = sh.live.lock().unwrap().stats.sample(unix_now());
+            last = Some(sample.clone());
             {
                 let mut h = sh.history.lock().unwrap();
                 h.push_back(sample.clone());
@@ -2058,6 +2061,7 @@ mod app {
             if let Some(r) = sh.recorder.lock().unwrap().as_mut() {
                 r.sample(&sample);
             }
+            auto_record_tick(&sh, sample.get("lq_pct").unwrap_or(0.0), &mut auto_good);
             let st = app_state(Some(sample.clone()));
             let alert = alerter.next(&sample, !st.ground.port.is_empty(), unix_now());
             let mut alert = if sh.replaying.load(Ordering::Relaxed) {
@@ -2197,6 +2201,69 @@ mod app {
     #[tauri::command]
     fn sessions() -> Vec<session::Summary> {
         session::list(&session::out_dir())
+    }
+    /// A recording folder that may be renamed or deleted: in the save folder, and not being written or replayed.
+    fn idle_flight(dir: &str) -> Result<std::path::PathBuf, String> {
+        let d = std::path::PathBuf::from(dir);
+        let name = d.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if !name.starts_with("flight_") || !d.is_dir() || d.parent() != Some(session::out_dir().as_path()) {
+            return Err("not a recording in the save folder".into());
+        }
+        let sh = sh();
+        if sh.recorder.lock().unwrap().as_ref().is_some_and(|r| r.dir == d) {
+            return Err("still recording: stop the recording first".into());
+        }
+        let replayed = sh.replay.lock().unwrap().as_ref().is_some_and(|r| r.state.lock().unwrap().dir == dir);
+        if replayed {
+            back_to_live(); // its replay thread lets go of the files shortly after: the callers retry
+        }
+        Ok(d)
+    }
+    /// `op` until it works, for up to 2 s (a replay just stopped may still hold the folder's files).
+    fn retry<T>(mut op: impl FnMut() -> Result<T, String>) -> Result<T, String> {
+        let mut last = Err(String::new());
+        for _ in 0..20 {
+            last = op();
+            if last.is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        last
+    }
+    #[tauri::command]
+    async fn rename_flight(dir: String, label: String) -> Result<String, String> {
+        let d = idle_flight(&dir)?;
+        let name = d.file_name().unwrap().to_string_lossy().into_owned();
+        let to = d.with_file_name(session::renamed(&name, &label)?);
+        if to != d {
+            if to.exists() {
+                return Err("another recording already has that name".into());
+            }
+            retry(|| std::fs::rename(&d, &to).map_err(|e| format!("could not rename: {e}")))?;
+        }
+        Ok(to.to_string_lossy().into_owned())
+    }
+    /// To the Recycle Bin, so a wrong click can be undone there.
+    #[tauri::command]
+    async fn delete_flight(dir: String) -> Result<(), String> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
+        let d = idle_flight(&dir)?;
+        let from: Vec<u16> = d.as_os_str().encode_wide().chain([0, 0]).collect();
+        retry(|| {
+            let mut op = SHFILEOPSTRUCTW {
+                wFunc: FO_DELETE,
+                pFrom: windows::core::PCWSTR(from.as_ptr()),
+                fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI).0 as u16,
+                ..Default::default()
+            };
+            let rc = unsafe { SHFileOperationW(&mut op) };
+            if rc != 0 || op.fAnyOperationsAborted.as_bool() || d.exists() {
+                return Err(format!("could not move it to the Recycle Bin (error {rc}); is a file in it open?"));
+            }
+            Ok(())
+        })
     }
     #[tauri::command]
     async fn open_flight(dir: String) -> Result<session::Flight, String> {
@@ -2400,36 +2467,6 @@ mod app {
     }
 
     #[cfg(test)]
-    #[test]
-    fn shell_geometry_changes_keep_settings_docked() {
-        let dock = RECT {
-            left: -1920,
-            top: 108,
-            right: -1020,
-            bottom: 1080,
-        };
-        let mut snap = WINDOWPOS {
-            x: -960,
-            y: 0,
-            cx: 960,
-            cy: 1040,
-            ..Default::default()
-        };
-        keep_panel_docked(&mut snap, dock);
-        assert_eq!((snap.x, snap.y, snap.cx, snap.cy), (-1920, 108, 900, 972));
-
-        let mut z_order_only = WINDOWPOS {
-            flags: SWP_NOMOVE | SWP_NOSIZE,
-            ..Default::default()
-        };
-        keep_panel_docked(&mut z_order_only, dock);
-        assert_eq!(
-            (z_order_only.x, z_order_only.y, z_order_only.cx, z_order_only.cy),
-            (0, 0, 0, 0)
-        );
-    }
-
-    #[cfg(test)]
     mod alert_tests {
         use super::*;
         fn sample(lq: f64, snr: f64) -> Sample {
@@ -2550,11 +2587,14 @@ mod app {
                 save_ground_plan,
                 record,
                 sessions,
+                rename_flight,
+                delete_flight,
                 open_flight,
                 replay_control,
                 export_video,
                 open_folder,
                 toggle_bar,
+                key,
                 set_osd_enabled,
                 close_settings,
                 quit,
@@ -2566,9 +2606,6 @@ mod app {
             ])
             .setup(move |app| {
                 let win = app.get_webview_window("main").expect("settings window");
-                if let Ok(h) = win.hwnd() {
-                    unsafe { SetWindowSubclass(HWND(h.0 as _), Some(panel_proc), 1, 0).ok()? };
-                }
                 // closing the Settings window hides it; the app ends with Q or the bar's Quit
                 let w2 = win.clone();
                 win.on_window_event(move |e| {
@@ -2594,6 +2631,7 @@ mod app {
                     bar_shown: AtomicBool::new(!std::env::args().any(|a| a == "--hide-overlay" || a == "--no-bar")),
                     bar: Mutex::new(Bar::default()),
                     bar_dirty: AtomicBool::new(true),
+                    replay_kick: AtomicBool::new(false),
                     epoch: AtomicU64::new(1),
                     replaying: AtomicBool::new(false),
                     replay: Mutex::new(None),

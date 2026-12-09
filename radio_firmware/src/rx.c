@@ -53,6 +53,7 @@ static uint8_t rq_id;
 static int8_t g_pwr = TX_POWER_HALF_DBM;       // last TX power the link agreed on
 static uint32_t g_alt_hz;                      // previous / pending frequency, also tried while searching
 static hop_t g_alt_hop;                        // previous / pending hop plan, also tried while searching
+static bool g_alt_open;                        // a change is unconfirmed: until the TX announces its plan, search both
 static bool g_locked;
 static bool g_local_retune;                    // acquisition: frequency was changed by an L / F command
 static bool g_hop_adopted;                     // plan taken from a TX announcement: the radio was retuned
@@ -85,8 +86,8 @@ static void rx_queue_call_part(void) {
 }
 
 // Pairing profile (layout in common.h): the setup site writes the same one to the receiver and the transmitter, so a
-// restart of either brings the pair back together. Confirmed over-the-air changes update the boot profile. Older profile
-// versions are not read: the receiver starts on the build's default until it is paired again.
+// restart of either brings the pair back together. Confirmed over-the-air changes update the boot profile. Without a
+// readable profile (new board, older profile version) the build's default is saved as the profile at boot.
 static bool g_prof_saved;
 static uint32_t g_prof_hz;
 static hop_t g_prof_hop;
@@ -320,6 +321,7 @@ static bool rx_send_cmd(uint64_t end, uint16_t seq) {
     rq.state = RQ_SENT; rq.sent_seq = seq; rq.tries++;
     if (rq.c.flags & (CMD_F_FREQ | CMD_F_HOP)) g_alt_hz = rq.c.hz;  // if only the ACKs get lost, searching still finds the TX
     if (rq.c.flags & CMD_F_HOP) { g_alt_hop.n = rq.c.hn; g_alt_hop.step_khz = rq.c.hstep; }
+    if (rq.c.flags & (CMD_F_FREQ | CMD_F_HOP)) g_alt_open = true;
     c_msg("C sent try=%u early_us=%ld lead_us=%ld\n", rq.tries, (long)(end - AIR_US - start), (long)lead);
     return true;
 }
@@ -353,10 +355,11 @@ static void rx_handle_ack(const uint8_t* p) {
             c_msg("C txhop freq_hz=%lu n=%u spacing_hz=%lu (reported by the transmitter)\n",
                   (unsigned long)g_freq_hz, g_hop.n, (unsigned long)g_hop.step_khz * 1000u);
         }
-        // Only persist what the paired Air says it has committed. Verify reception on that plan before writing.
+        // The Air runs this plan, so it took the change: save it once video arrives on it.
         int8_t stored_pwr = g_pwr < VPWR_MIN ? VPWR_MIN : g_pwr;
-        g_save_profile = p[PLAN_SAVED_BYTE] == 1 && (a.flags & CMD_F_PWR) && a.hz == g_freq_hz
+        g_save_profile = (a.flags & CMD_F_PWR) && a.hz == g_freq_hz
             && (!g_prof_saved || g_prof_hz != a.hz || !hop_same(&h, &g_prof_hop) || g_prof_pwr != stored_pwr);
+        g_alt_open = false;  // the TX is on this plan: no change in progress
         return;
     }
     if (a.id == rq.c.id && rq.state == RQ_ACKED) return;  // another copy of the ACK for our own command
@@ -389,7 +392,9 @@ static uint16_t rx_apply(uint16_t n16) {
         rq.state = RQ_IDLE;
         return 0;  // the camera host confirms completion in Air status
     }
-    g_save_profile = false;
+    // The TX acknowledged and saves the change as it applies it: save it here too, on the first video on it.
+    g_save_profile = (rq.c.flags & (CMD_F_PWR | CMD_F_HOP | CMD_F_FREQ)) != 0;
+    if (rq.c.flags & (CMD_F_HOP | CMD_F_FREQ)) g_alt_open = true;
     if (rq.c.flags & CMD_F_PWR) g_pwr = rq.c.pwr;
     if (rq.c.flags & CMD_F_HOP) {
         g_alt_hz = g_freq_hz; g_alt_hop = g_hop;
@@ -547,7 +552,9 @@ static void nz_command(const char* s) {
 }
 // Measures points until `until` (each: settle, then the mean of `reads` RSSI reads), then leaves the radio in FS (the
 // caller sets its frequency again).
-static void nz_run(uint64_t until, uint32_t settle, uint32_t reads, uint32_t avoid_hz) {
+// avoid_hz: the channel the Air sends on now; prev_hz: the one it sends on until prev_until (a skipped slot right
+// after another skipped slot starts while the earlier packet is still on air).
+static void nz_run(uint64_t until, uint32_t settle, uint32_t reads, uint32_t avoid_hz, uint32_t prev_hz, uint64_t prev_until) {
     nz.t_last = time_us_32();
     uint32_t lo, step, n;
     nz_range(&lo, &step, &n);
@@ -561,7 +568,9 @@ static void nz_run(uint64_t until, uint32_t settle, uint32_t reads, uint32_t avo
     unsigned got = 0;
     while (nz.next < n && time_us_64() + NZ_POINT_US(settle, reads) < until) {
         uint32_t f = lo + nz.next * step;
-        if (avoid_hz && (f > avoid_hz ? f - avoid_hz : avoid_hz - f) < 1000000u) {  // the transmitter's own signal
+        bool own = (avoid_hz && (f > avoid_hz ? f - avoid_hz : avoid_hz - f) <= 1000000u) ||
+                   (prev_hz && time_us_64() < prev_until && (f > prev_hz ? f - prev_hz : prev_hz - f) <= 1000000u);
+        if (own) {  // the transmitter's own signal
             k += snprintf(l + k, 8, " 9999");
             nz.next++; got++;
             continue;
@@ -596,7 +605,7 @@ static void nz_full(void) {
     nz_range(&lo, &step, &n);
     radio_retune_span(lo + (n - 1u) * step / 2u, lo, lo + (n - 1u) * step);  // calibrated for the whole range
     while (nz_full_on()) {
-        nz_run(time_us_64() + 40000u, NZ_FULL_SETTLE_US, 1, 0);
+        nz_run(time_us_64() + 40000u, NZ_FULL_SETTLE_US, 1, 0, 0, 0);
         host_poll();
         report(false);
         flush_out();
@@ -648,7 +657,6 @@ static char read_packet(uint32_t irq, uint8_t* p) {
 
 static void run_rx(void) {
     uint8_t p[PAYLOAD_LEN];
-    const uint32_t boot_hz = g_freq_hz;
     for (;;) {
         // Acquisition: park on one channel until any valid packet arrives.
         st.acq++;
@@ -658,14 +666,12 @@ static void run_rx(void) {
             if (rq.c.flags == CMD_F_FREQ && rq.c.hz == g_freq_hz) { c_msg("C applied freq_hz=%lu pwr=%d\n", (unsigned long)g_freq_hz, g_pwr); rq.state = RQ_IDLE; }
             else if (rq.state != RQ_WAIT) { rq.state = RQ_WAIT; }
         }
-        // (frequency, plan) pairs tried in turn: current, previous/pending, boot default. Parking is on the centre,
-        // which is a channel of every plan.
-        const hop_t fixed = {0};
-        struct { uint32_t hz; hop_t h; } scan[] = {{g_freq_hz, g_hop}, {g_prof_hz, g_prof_hop},
-                                                   {g_alt_hz, g_alt_hop}, {g_alt_hz, g_hop},
-                                                   {g_freq_hz, g_alt_hop}, {boot_hz, fixed}, {g_freq_hz, fixed}};
+        // (frequency, plan) pairs tried in turn, at most two: the current plan, then the other side of a change the
+        // TX has not confirmed yet, else the saved profile. Parking is on the centre, which is a channel of every plan.
+        struct { uint32_t hz; hop_t h; } scan[] = {{g_freq_hz, g_hop}, {g_alt_hz, g_alt_hop}, {g_prof_hz, g_prof_hop}};
+        if (!g_alt_open && rq.state == RQ_IDLE) scan[1].hz = 0;
         unsigned nscan = 1, si = 0;
-        for (unsigned i = 1; i < sizeof scan / sizeof scan[0]; i++) {
+        for (unsigned i = 1; i < sizeof scan / sizeof scan[0] && nscan < 2; i++) {
             bool dup = scan[i].hz == 0 || !hop_valid(scan[i].hz, &scan[i].h);
             for (unsigned j = 0; j < nscan; j++) dup |= scan[j].hz == scan[i].hz && hop_same(&scan[j].h, &scan[i].h);
             if (!dup) scan[nscan++] = scan[i];
@@ -734,7 +740,7 @@ static void run_rx(void) {
                 continue;
             }
             if (nz.on && time_us_32() - nz.t_last >= 1000000u) {
-                nz_run(time_us_64() + 8000u, NZ_SETTLE_US, NZ_READS, 0);
+                nz_run(time_us_64() + 8000u, NZ_SETTLE_US, NZ_READS, 0, 0, 0);
                 radio_set_freq(g_freq_hz);
                 armed = false;
                 continue;
@@ -876,7 +882,7 @@ static void run_rx(void) {
                 }
                 if (!sent) {
                     // the rest of the silent slot, up to 1 ms before the next window opens
-                    if (nz.on) { nz_run(end + SLOT_US - AIR_US - RX_PRE_US - 1000u, NZ_SETTLE_US, NZ_READS, 0); last_hz = 0; }
+                    if (nz.on) { nz_run(end + SLOT_US - AIR_US - RX_PRE_US - 1000u, NZ_SETTLE_US, NZ_READS, 0, 0, 0); last_hz = 0; }
                     flush_out();
                 }
                 next++;
@@ -896,7 +902,8 @@ static void run_rx(void) {
                 flush_out();
                 report(true);
                 host_poll();
-                nz_run(end + SLOT_US - AIR_US - RX_PRE_US - 1000u, NZ_SETTLE_US, NZ_READS, chan_hz(next));
+                nz_run(end + SLOT_US - AIR_US - RX_PRE_US - 1000u, NZ_SETTLE_US, NZ_READS, chan_hz(next), chan_hz(next - 1u),
+                       end - AIR_US + 200u);
                 last_hz = 0;
                 st.skip++;
                 flush_out();
@@ -1040,7 +1047,8 @@ void rx_main(void) {
 #ifdef PIN_LED
     gpio_put(PIN_LED, PIN_LED_ON);  // LED on = radio running (fast blink while it does not start)
 #endif
-    prof_load();  // the paired profile, if one was saved (else the build's default frequency)
+    prof_load();  // the paired profile, if one was saved
+    if (!g_prof_saved && prof_store(g_freq_hz, &g_hop, g_pwr, g_link)) prof_print("saved");  // else the default, saved
     // A 2.4 GHz profile needs the HF path: radio.c switches band in a retune, setting the frequency alone does not.
     if (!hop_retune()) printf("radio: retune to the profile's plan failed\n");
     printf("RX id=%s freq_hz=%lu slot_us=%u profile=%s\n", g_id, (unsigned long)g_freq_hz, SLOT_US,

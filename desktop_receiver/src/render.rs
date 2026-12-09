@@ -440,6 +440,11 @@ impl Renderer {
 
     /// Draws `pixels` (BGRA, w x h; None: the last picture again) below the bar (None: no bar, the video on the
     /// whole screen), with an optional flight controller OSD overlay over the video, and presents it.
+    /// Drops the last picture: the next present draws no video until a new one arrives.
+    pub fn clear_video(&mut self) {
+        self.tex = None;
+    }
+
     pub fn present(
         &mut self,
         pixels: Option<(&[u8], u32, u32)>,
@@ -906,7 +911,9 @@ impl Renderer {
                 text(&tm, &value, xr + h * 0.1, r1t, r1b, &white);
                 // right side: back to live, and the live link meanwhile
                 let mut right = width - pad;
-                right = draw_button(BTN_LIVE, "Back to live (Esc)", right, 3, self);
+                // Esc reaches the video window only with Settings closed (in Settings it closes Settings)
+                let live_label = if self.panel > 0.0 { "Back to live" } else { "Back to live (Esc)" };
+                right = draw_button(BTN_LIVE, live_label, right, 3, self);
                 let lv = u(&rp.live);
                 let lw = self.text_width(&lv, &small);
                 text(&lv, &small, right - lw - h * 0.06, r1t, r1b, &ok);

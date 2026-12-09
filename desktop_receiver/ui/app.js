@@ -4,6 +4,8 @@
 const T = window.__TAURI__;
 const invoke = (cmd, args) => T.core.invoke(cmd, args);
 const $ = (id) => document.getElementById(id);
+// no browser context menu (Back, Reload, ...), except in text fields (copy and paste)
+document.addEventListener('contextmenu', (e) => { if (!e.target.closest('input, textarea')) e.preventDefault(); });
 const C = { accent: '#8fc6e5', grid: '#2a3f4d', axis: '#7f95a2', ink: '#f7f9f8', warn: '#f2b84b', bad: '#ff8a7e', probBand: 'rgba(242,184,75,0.10)' };
 const MONO = '11px "Cascadia Mono", Consolas, monospace';
 // Keep these fields in recordings and summaries while leaving them out of the graph picker.
@@ -15,9 +17,11 @@ const ADVANCED_GRAPHS = new Set([
 ]);
 const MEDIAN_NOISE = 'noise_scan_dbm';
 const LIVE_NOISE = { key: 'live_noise_level', label: 'Live noise level', unit: 'by frequency' };
+const NOISE_MAP = { key: 'noise_over_time', label: 'Noise over time', unit: 'frequency × time' };
+const FLIGHT_ONLY = new Set([LIVE_NOISE.key, NOISE_MAP.key]);
 const DEFAULTS = {
-  live: ['snr_db', 'lq_pct', 'fps', 'video_kbps', 'blocks_lost_ps'],
-  flight: ['snr_db', 'lq_pct', 'blocks_lost_ps', 'fps', 'video_kbps'],
+  live: ['live_noise_level', 'snr_db', 'lq_pct', 'fps', 'video_kbps', 'blocks_lost_ps'],
+  flight: ['live_noise_level', 'lq_pct'],
 };
 
 let FIELDS = [];             // [{key,label,unit}] in Sample.values order
@@ -38,15 +42,62 @@ const day = (t) => new Date(t * 1000).toLocaleDateString([], { day: 'numeric', m
 const bytes = (b) => b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' kB';
 const decimals = (unit) => ({ dB: 1, '%': 0, dBm: 0, ms: 1, '/s': 1 }[unit] ?? 0);
 const fmtField = (f, v) => v == null ? '–' : `${fmtNum(v, f.key === MEDIAN_NOISE ? 1 : decimals(f.unit))} ${f.unit}`;
+const extra = (page, k) => k === LIVE_NOISE.key || (page === 'flight' && FLIGHT_ONLY.has(k));
 function chosen(page) {
   try {
     const v = JSON.parse(localStorage.getItem('graphs.' + page));
-    if (Array.isArray(v)) return v.filter(k => !HIDDEN.has(k) && (Object.hasOwn(FIDX, k) || (page === 'flight' && k === LIVE_NOISE.key)));
+    if (Array.isArray(v)) return v.filter(k => !HIDDEN.has(k) && (Object.hasOwn(FIDX, k) || extra(page, k)));
   } catch (_) {}
-  return DEFAULTS[page].filter((k) => k in FIDX);
+  return DEFAULTS[page].filter((k) => k in FIDX || extra(page, k));
 }
+// the noise chart moved here from Settings: on once for a saved choice from before
+try {
+  const v = JSON.parse(localStorage.getItem('graphs.live'));
+  if (Array.isArray(v) && !localStorage.getItem('graphs.live.noise')) {
+    if (!v.includes(LIVE_NOISE.key)) localStorage.setItem('graphs.live', JSON.stringify([LIVE_NOISE.key, ...v]));
+  }
+  localStorage.setItem('graphs.live.noise', '1');
+} catch (_) {}
 function setChosen(page, keys) { try { localStorage.setItem('graphs.' + page, JSON.stringify(keys)); } catch (_) {} }
 
+/** Axes that do not follow the data: values beyond them are drawn at the edge; `guide` is a dashed reference line. */
+function fixedAxis(f) {
+  if (f.key === 'lq_pct') return { lo: 0, hi: 100, ticks: [0, 50, 100], guide: 50 };
+  if (f.unit === '%') return { lo: 0, hi: 100, ticks: [0, 50, 100] };
+  return null;
+}
+/** The axis for a graph's values: fixed ones, the median noise from at most -110 dBm up, else round numbers. */
+function axisFor(f, finite) {
+  const fixed = fixedAxis(f);
+  if (fixed) return fixed;
+  const lo = Math.min(...finite), hi = Math.max(...finite);
+  if (f.key === 'snr_db') {  // up to +10 dB, down to -4 dB or the lowest reading
+    const bottom = finite.length ? Math.min(-4, Math.floor(lo)) : -4;
+    return { lo: bottom, hi: 10, ticks: [bottom, 0, 10], guide: 0 };
+  }
+  if (f.key !== MEDIAN_NOISE || !finite.length) return niceAxis(lo, hi);
+  const ax = niceAxis(Math.min(-110, Math.floor(lo)), Math.max(hi, -108));
+  ax.lo = Math.min(-110, Math.floor(lo));
+  ax.ticks = ax.ticks.filter((t) => t >= ax.lo);
+  ax.zones = noiseZones(ax.lo, ax.hi);
+  return ax;
+}
+/** Noise backgrounds in the noise map's colours: quiet blue, yellow from -105 dBm, orange from -100, red from -90. */
+const noiseZones = (lo, hi) => [[lo, -105, 'rgba(31,74,99,0.30)'], [-105, -100, 'rgba(240,210,80,0.14)'],
+  [-100, -90, 'rgba(240,128,48,0.18)'], [-90, hi, 'rgba(232,64,64,0.20)']];
+/** Quiet / busy / loud backgrounds (the median noise). */
+function zones(g, ax, y, L, R) {
+  for (const [a, b, c] of ax.zones || []) {
+    const lo = Math.max(a, ax.lo), hi = Math.min(b, ax.hi);
+    if (hi <= lo) continue;
+    g.fillStyle = c; g.fillRect(L, y(hi), R - L, y(lo) - y(hi));
+  }
+}
+function guideLine(g, ax, y, L, R) {
+  if (ax.guide == null) return;
+  g.save(); g.strokeStyle = C.axis; g.lineWidth = 1; g.setLineDash([4, 4]);
+  g.beginPath(); g.moveTo(L, Math.round(y(ax.guide)) + .5); g.lineTo(R, Math.round(y(ax.guide)) + .5); g.stroke(); g.restore();
+}
 /** A nice axis for [lo, hi]: three ticks on round numbers. */
 function niceAxis(lo, hi) {
   if (!isFinite(lo) || !isFinite(hi)) return { lo: 0, hi: 1, ticks: [0, 1] };
@@ -121,12 +172,14 @@ function show() {
   if (!pages.includes(p) || (p === 'flight' && !flight)) p = 'live';
   for (const q of pages) $('page-' + q).hidden = q !== p;
   document.querySelectorAll('nav a').forEach((a) => {
-    const active = a.dataset.page === p;
+    const active = a.dataset.page === (p === 'flight' ? 'recordings' : p);  // an opened recording is part of Recordings
     a.classList.toggle('on', active);
     if (active) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   });
   if (!$('graphs-pop').hidden && graphsFor !== p) closeGraphs(false);
+  if (p !== 'flight' && st?.replay) invoke('replay_control', { action: 'live' });  // leaving the recording ends its replay
+  if (p !== 'flight' && p !== 'recordings' && flight) { flight = null; flightDir = null; openedReplayDir = null; }  // and leaving Recordings closes it
   if (p === 'recordings') loadSessions();
   if (p === 'link') fillLinkForm();
   redraw();
@@ -136,8 +189,7 @@ window.addEventListener('resize', () => redraw());
 function current() { return pages.find((q) => !$('page-' + q).hidden); }
 function redraw() {
   const p = current();
-  if (p === 'live') drawLive();
-  if (p === 'link') drawNoise();
+  if (p === 'live') { drawLive(); drawNoise(); }
   if (p === 'flight') { drawFlightNoise(); drawFlight(); }
 }
 
@@ -159,29 +211,27 @@ function closeGraphs(restoreFocus = true) {
   graphsTrigger = null;
 }
 $('graphs-close').addEventListener('click', () => closeGraphs());
-// Viewer shortcuts also work here when focus is outside a form control.
+// Viewer shortcuts also work here, except while typing: a switch, checkbox or button keeps them.
+const TEXT_INPUT = /^(text|search|number|email|password|url|tel)$/;
 document.addEventListener('keydown', (e) => {
-  const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) || e.target.isContentEditable;
-  if (e.key === 'Escape') { if (!$('graphs-pop').hidden) closeGraphs(); else invoke('close_settings'); return; }
-  if (typing || e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
-  switch (e.key.toLowerCase()) {
-    case 's': invoke('close_settings'); break;
-    case 'r': invoke('record'); break;
-    case 'h': invoke('toggle_bar'); break;
-    case 'o': if (st) invoke('set_osd_enabled', { enabled: !st.osd_enabled }); break;
-    case 'q': invoke('quit'); break;
-  }
+  const t = e.target;
+  const typing = t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable ||
+    (t.tagName === 'INPUT' && TEXT_INPUT.test(t.type));
+  if (e.key === 'Escape' && !$('graphs-pop').hidden) { closeGraphs(); return; }
+  if (e.key !== 'Escape' && (typing || e.ctrlKey || e.altKey || e.metaKey)) return;
+  // Space and the arrows are the page's own on a control (press a button, move in a list): the app's only elsewhere
+  const control = t.closest('button, a, label, input, select, [role=button], [tabindex]');
+  if ((e.key === ' ' || e.key.startsWith('Arrow')) && control) return;
+  if (e.key === ' ' || e.key.startsWith('Arrow')) e.preventDefault();
+  invoke('key', { key: e.key, repeat: e.repeat });  // the shortcuts: one list, in the app (on_key)
 });
-$('close').addEventListener('click', () => invoke('close_settings'));
 function openGraphs(page) {
   graphsFor = page;
   const on = new Set(chosen(page));
   const list = $('graphs-list'), advancedList = $('graphs-advanced-list');
   list.replaceChildren();
   advancedList.replaceChildren();
-  const options = page === 'flight'
-    ? FIELDS.flatMap(f => f.key === MEDIAN_NOISE ? [f, LIVE_NOISE] : [f])
-    : FIELDS;
+  const options = FIELDS.flatMap(f => f.key !== MEDIAN_NOISE ? [f] : page === 'flight' ? [f, LIVE_NOISE, NOISE_MAP] : [f, LIVE_NOISE]);
   for (const f of options) {
     if (HIDDEN.has(f.key)) continue;
     const l = document.createElement('label');
@@ -211,7 +261,8 @@ document.querySelectorAll('#live-range button').forEach((b) => b.addEventListene
 let liveHover = null; // unix time under the pointer, shared by all the charts (one crosshair across them)
 function buildLiveCharts() {
   const box = $('live-charts'); box.innerHTML = '';
-  const keys = chosen('live');
+  $('live-noise').hidden = !chosen('live').includes(LIVE_NOISE.key);
+  const keys = chosen('live').filter((k) => k !== LIVE_NOISE.key);
   if (!keys.length) { box.innerHTML = '<p class="empty">No graphs chosen: Graphs… picks them.</p>'; return; }
   for (const k of keys) {
     const f = FIELDS[FIDX[k]];
@@ -258,16 +309,17 @@ function drawLive() {
     const cv = fig.querySelector('canvas'); const { g, W, H } = canvasCtx(cv);
     const L = 44, R = W - 8, Tp = 8, B = H - 20;
     const finite = vals.filter((x) => x != null && isFinite(x));
-    const ax = niceAxis(Math.min(...finite), Math.max(...finite));
-    if (f.unit === '%') { ax.lo = 0; ax.hi = 100; ax.ticks = [0, 50, 100]; }
+    const ax = axisFor(f, finite);
     const x = (t) => L + (t - t0) / span * (R - L); x.inv = (px) => t0 + (px - L) / (R - L) * span;
-    const y = (val) => B - (val - ax.lo) / (ax.hi - ax.lo || 1) * (B - Tp);
+    const y = (val) => B - (Math.max(ax.lo, Math.min(ax.hi, val)) - ax.lo) / (ax.hi - ax.lo || 1) * (B - Tp);
     cv._x = x;
     g.font = MONO; g.textBaseline = 'middle';
+    zones(g, ax, y, L, R);
     for (const tk of ax.ticks) {
       g.strokeStyle = C.grid; g.lineWidth = 1; g.beginPath(); g.moveTo(L, Math.round(y(tk)) + .5); g.lineTo(R, Math.round(y(tk)) + .5); g.stroke();
       g.fillStyle = C.axis; g.textAlign = 'right'; g.fillText(fmtNum(tk, ax.ticks.length > 1 && ax.ticks[1] - ax.ticks[0] < 1 ? 1 : 0), L - 6, y(tk));
     }
+    guideLine(g, ax, y, L, R);
     g.textAlign = 'left'; g.fillText(label, L, H - 7); g.textAlign = 'right'; g.fillText('now', R, H - 7);
     if (!finite.length) { g.textAlign = 'center'; g.fillText('no data yet', (L + R) / 2, (Tp + B) / 2); fig.querySelector('.tip').hidden = true; continue; }
     g.save(); g.beginPath(); g.rect(L, 0, R - L, H); g.clip();
@@ -416,23 +468,23 @@ function drawLink() {
   else $('lk-hop').textContent = c ? 'off' : '–';
   $('lk-freq-k').textContent = c && c.hop ? 'CENTRE CHANNEL' : 'FREQUENCY';
   fillLinkForm();
-  $('lk-port').textContent = gr.port || '–';
-  $('lk-profile').textContent = saved
+  // the saved plan only when it is not what the link runs now (the row above shows that)
+  const sameAsNow = saved && c && saved.freq_hz === c.freq_hz && (saved.hop?.[0] ?? 0) === (c.hop?.[0] ?? 0) &&
+    (saved.hop?.[1] ?? 0) === (c.hop?.[1] ?? 0);
+  $('lk-profile').textContent = saved && !sameAsNow
     ? 'Saved on Ground: ' + (saved.freq_hz / 1e6).toFixed(3) + ' MHz · ' + (saved.hop ? saved.hop[0] + ' hopping channels' : 'fixed frequency')
     : c && !linked ? 'Showing the last confirmed settings.' : '';
   $('lk-problems').innerHTML = '';
   for (const t of gr.problems || []) { const d = document.createElement('div'); d.className = 'problem-row'; d.textContent = t; $('lk-problems').appendChild(d); }
   if ((gr.problems || []).length) { $('lk-dot').className = 'dot bad'; }
   $('f-osd').checked = st.osd_enabled !== false;
-  $('osd-status').textContent = st.osd_status
-    ? `${st.osd_status}. Optional custom .png / .mcm fonts: %APPDATA%\\HorizonReceiver\\fonts\\`
-    : 'No OSD data received. Optional custom .png / .mcm fonts: %APPDATA%\\HorizonReceiver\\fonts\\';
+  $('osd-status').textContent = st.osd_status ? `${st.osd_status}.` : 'No OSD data received.';
   if (gr.ident) {
     $('cs-heard').textContent = gr.ident[1];
     $('cs-when').textContent = `heard ${clock(gr.ident[0], true)}` + (gr.ident[1] === 'N0CALL' ? ' · debugging default' : '');
     $('cs-when').className = 'small ' + (gr.ident[1] === 'N0CALL' ? 'warn-t' : 'muted');
   } else { $('cs-heard').textContent = 'not heard yet'; $('cs-when').textContent = ''; }
-  if (current() === 'link') drawNoise();
+  if (current() === 'live') drawNoise();
 }
 function msg(el, text, ok) { el.textContent = text; el.className = 'small ' + (ok ? 'msg-ok' : 'msg-bad'); }
 function samePlan(c, plan) {
@@ -501,7 +553,6 @@ $('lk-apply').addEventListener('click', async () => {
 // The target is what a quiet site reads on this receiver (as the bench scans): -110 dBm sub-GHz, -107 dBm at 2.4 GHz.
 // Noise above it raises the receiver's noise floor dB for dB, and so its sensitivity: each 6 dB halves the
 // line-of-sight range (free space, 20 dB per decade of distance).
-const NZ_AXIS = { lo: -115, hi: -90, ticks: [-115, -110, -105, -100, -95, -90] };
 const noiseTarget = (hz) => (hz >= 1.5e9 ? -107 : -110);
 function noiseChannels(c) {
   if (!c) return [];
@@ -553,20 +604,19 @@ function drawNoiseEstimate(nz, c) {
   el.innerHTML = html;
 }
 function drawNoise() {
-  const nz = st && st.ground.noise, c = st && confirmedPlan(st.ground);
+  if ($('live-noise').hidden || $('page-live').hidden) return;
+  const nz = st && st.ground.port ? st.ground.noise : null, c = st && confirmedPlan(st.ground);
   const age = nz ? Date.now() / 1000 - nz.updated : 0, fresh = age < 5;
   const n = nz ? nz.dbm.length : 0;
   const lo = nz ? nz.lo_hz / 1e6 : 0, step = nz ? nz.step_hz / 1e6 : 1, hi = lo + (n - 1) * step;
+  // only what needs attention: the range and the points are on the chart (hover the frequency axis)
   $('nz-state').textContent = !st || !st.ground.port ? ''
     : !nz ? 'No noise scan from this Ground yet (firmware from before the scan: update it on the setup site).'
-    : `${lo.toFixed(1)}–${hi.toFixed(1)} MHz, ${n} points ${fmtNum(step * 1000)} kHz apart · ` +
-      (nz.auto ? (c && c.hop ? 'default: the hopping band' : 'default: the frequency ±10 MHz') : 'range set here') +
-      (nz.full ? ' · full-time scan, no video' : ' · beside the video') +
-      (fresh ? '' : ` · not updated for ${mmss(age)}`);
+    : [nz.full ? 'Full-time scan: no video' : '', fresh ? '' : `Not updated for ${mmss(age)}`].filter(Boolean).join(' · ');
   drawNoiseEstimate(nz, c);
   const target = noiseTarget(nz?.lo_hz ?? c?.freq_hz ?? 868e6);
   $('nz-target').textContent = `Target ${target} dBm`;
-  drawNoiseSpectrum($('nz-canvas'), nz, target, 'No noise measured yet');
+  drawNoiseSpectrum($('nz-canvas'), nz, target, 'No noise measured yet', undefined, noiseChannels(c));
 }
 function drawFlightNoise() {
   const section = $('fl-noise');
@@ -576,16 +626,20 @@ function drawFlightNoise() {
   const nz = replay?.noise;
   const age = nz ? Math.max(0, replay.pos - nz.updated) : 0;
   $('fl-nz-state').textContent = nz
-    ? `Recorded Ground scan · Last 30 s${age >= 5 ? ` · Last scan ${mmss(age)} before playhead` : ''}`
+    ? `Recorded Ground scan · Last 10 s${age >= 5 ? ` · Last scan ${mmss(age)} before playhead` : ''}`
     : 'Recorded Ground scan';
   const target = nz ? noiseTarget(nz.lo_hz) : null;
   $('fl-nz-target').hidden = target == null;
   $('fl-nz-target').textContent = target == null ? '' : `Target ${target} dBm`;
   const empty = replay ? 'No noise scan at this point in the recording'
     : flight?.summary.replayable ? 'Play the recording to see its noise scan' : 'No packet capture for this flight';
-  drawNoiseSpectrum($('fl-nz-canvas'), nz, target, empty, replay?.pos);
+  const k = flight?.versions?.link;
+  const plan = k?.freq_hz ? { freq_hz: k.freq_hz, hop: k.hop_channels ? [k.hop_channels, k.hop_spacing_hz] : null } : null;
+  drawNoiseSpectrum($('fl-nz-canvas'), nz, target, empty, replay?.pos, noiseChannels(plan));
 }
-function drawNoiseSpectrum(cv, nz, target, empty, at = Date.now() / 1000) {
+/** Median as the line, 5–95 % of the readings as a band, the link's channels as columns. The scale grows to fit the
+ *  noise (up to -50 dBm), so a loud channel shows how loud it is. */
+function drawNoiseSpectrum(cv, nz, target, empty, at = Date.now() / 1000, chans = []) {
   const { g, W, H } = canvasCtx(cv);
   const L = 44, R = W - 10, Tp = 24, B = H - 34;
   const n = nz?.dbm.length ?? 0;
@@ -593,9 +647,15 @@ function drawNoiseSpectrum(cv, nz, target, empty, at = Date.now() / 1000) {
   const fresh = nz && at - nz.updated < 5;
   const tip = cv.nextElementSibling;
   g.font = MONO; g.textBaseline = 'middle';
-  const ax = NZ_AXIS;
+  const top = Math.max(-Infinity, ...(nz?.p95 ?? []).filter(v => v != null), ...(nz?.dbm ?? []).filter(v => v != null));
+  const ax = { lo: -115, hi: Math.min(-50, Math.max(-90, Math.ceil((top + 2) / 5) * 5)) };
+  const tstep = ax.hi - ax.lo > 40 ? 10 : 5;
   const y = (v) => B - (Math.max(ax.lo, Math.min(ax.hi, v)) - ax.lo) / (ax.hi - ax.lo) * (B - Tp);
-  for (const tk of ax.ticks) {
+  const x = nz ? noiseX(cv, nz) : null;
+  const inScan = (f) => x && f >= lo - step / 2 && f <= hi + step / 2;
+  ax.zones = noiseZones(ax.lo, ax.hi); zones(g, ax, y, L, R);
+  for (const f of chans) if (inScan(f)) { g.fillStyle = 'rgba(143,198,229,0.09)'; g.fillRect(x(f) - 4, Tp, 8, B - Tp); }
+  for (let tk = ax.hi; tk >= ax.lo; tk -= tstep) {
     g.strokeStyle = C.grid; g.lineWidth = 1; g.beginPath(); g.moveTo(L, Math.round(y(tk)) + .5); g.lineTo(R, Math.round(y(tk)) + .5); g.stroke();
     g.fillStyle = C.axis; g.textAlign = 'right'; g.fillText(fmtNum(tk), L - 6, y(tk));
   }
@@ -610,41 +670,47 @@ function drawNoiseSpectrum(cv, nz, target, empty, at = Date.now() / 1000) {
     dashed(); g.fillStyle = C.axis; g.textAlign = 'center'; g.fillText(empty, (L + R) / 2, (Tp + B) / 2); tip.hidden = true;
     return;
   }
-  const x = noiseX(cv, nz);
   const span = Math.max(hi - lo, 1e-3);
   const fstep = [0.5, 1, 2, 5, 10, 20, 50].find((d) => span / d <= 8) || 100;
   g.fillStyle = C.axis; g.textAlign = 'center';
-  for (let f = Math.ceil(lo / fstep - 1e-9) * fstep; f <= hi + 1e-9; f += fstep) g.fillText(fmtNum(f, fstep < 1 ? 1 : 0), x(f), B + 12);
+  for (let f = Math.ceil(lo / fstep - 1e-9) * fstep; f <= hi + 1e-9; f += fstep) g.fillText(fmtNum(f, fstep < 1 ? 1 : 0), x(f), B + 18);
+  g.fillStyle = C.axis;  // the scan points: a mark on the axis each
+  for (let i = 0; i < n; i++) g.fillRect(Math.round(x(lo + i * step)) - 0.5, B - 3, 1, 3);
+  g.fillStyle = C.accent;
+  for (const f of chans) if (inScan(f)) { g.beginPath(); g.moveTo(x(f), B + 2); g.lineTo(x(f) - 4, B + 8); g.lineTo(x(f) + 4, B + 8); g.fill(); }
   g.save(); g.beginPath(); g.rect(L, 0, R - L, H); g.clip();
   const fs = nz.dbm.map((_, i) => lo + i * step);
-  dashed();
-  const traces = [
-    [nz.dbm, C.accent, []],
-    [nz.p5, C.warn, [5, 3]],
-    [nz.p95, C.bad, [2, 3]],
-  ];
-  for (const [values, color, pattern] of traces) {
-    const ink = fresh ? color : C.axis;
-    if (n === 1 && values[0] != null) {
-      g.fillStyle = ink; g.beginPath(); g.arc(x(fs[0]), y(values[0]), pattern.length ? 2 : 4, 0, 7); g.fill();
-    }
-    g.setLineDash(pattern);
-    line(g, fs, values, x, y, step * 1.5, ink, 2);
-    g.setLineDash([]);
+  const ink = fresh ? C.accent : C.axis;
+  // the band, in runs of points that have both percentiles
+  g.fillStyle = ink; g.globalAlpha = 0.25;
+  for (let i = 0; i < n;) {
+    if (nz.p5[i] == null || nz.p95[i] == null) { i++; continue; }
+    let j = i; while (j + 1 < n && nz.p5[j + 1] != null && nz.p95[j + 1] != null) j++;
+    const w = i === j ? 3 : 0;
+    g.beginPath();
+    for (let k = i; k <= j; k++) g.lineTo(x(fs[k]) - (k === i ? w : 0), y(nz.p95[k]));
+    if (w) g.lineTo(x(fs[j]) + w, y(nz.p95[j]));
+    if (w) g.lineTo(x(fs[j]) + w, y(nz.p5[j]));
+    for (let k = j; k >= i; k--) g.lineTo(x(fs[k]) - (k === i ? w : 0), y(nz.p5[k]));
+    g.closePath(); g.fill();
+    i = j + 1;
   }
-  // off the scale: a mark on the edge
-  g.fillStyle = C.bad;
-  for (let i = 0; i < n; i++) if (nz.dbm[i] != null && nz.dbm[i] > ax.hi) { g.beginPath(); g.moveTo(x(fs[i]) - 4, Tp + 6); g.lineTo(x(fs[i]) + 4, Tp + 6); g.lineTo(x(fs[i]), Tp); g.fill(); }
+  g.globalAlpha = 1;
+  dashed();
+  if (n === 1 && nz.dbm[0] != null) { g.fillStyle = ink; g.beginPath(); g.arc(x(fs[0]), y(nz.dbm[0]), 4, 0, 7); g.fill(); }
+  line(g, fs, nz.dbm, x, y, step * 1.5, ink, 2);
   g.restore();
   const hover = cv._noiseX;
   if (hover >= L && hover <= R) {
     const i = Math.max(0, Math.min(n - 1, Math.round((x.inv(hover) - lo) / step)));
     const px = x(fs[i]);
+    const link = chans.some(f => Math.abs(f - fs[i]) <= step / 2 + 1e-6);
     g.strokeStyle = C.ink; g.lineWidth = 1; g.beginPath(); g.moveTo(px + .5, Tp); g.lineTo(px + .5, B); g.stroke();
     tipAt(tip, cv.parentElement, px + cv.offsetLeft, y(nz.dbm[i] ?? ax.lo) + cv.offsetTop,
-      `<b>${fs[i].toFixed(3)} MHz</b><div class="tr"><span>Median, 30 s</span><span>${fmtNum(nz.dbm[i], 1)} dBm</span></div>` +
-      `<div class="tr"><span>p5, 30 s</span><span>${fmtNum(nz.p5[i], 1)} dBm</span></div>` +
-      `<div class="tr"><span>p95, 30 s</span><span>${fmtNum(nz.p95[i], 1)} dBm</span></div>`);
+      `<b>${fs[i].toFixed(3)} MHz</b>${link ? ' · link channel' : ''}<div class="tr"><span>Median, 10 s</span><span>${fmtNum(nz.dbm[i], 1)} dBm</span></div>` +
+      `<div class="tr"><span>5–95 %</span><span>${fmtNum(nz.p5[i], 1)} … ${fmtNum(nz.p95[i], 1)} dBm</span></div>` +
+      `<div class="tr muted"><span>Scan point</span><span>${i + 1} of ${n}, ${fmtNum(step * 1000)} kHz apart</span></div>` +
+      (nz.auto == null ? '' : `<div class="muted small">${nz.auto ? "Range: the default (the link's band)" : 'Range: set here'}</div>`));
   } else tip.hidden = true;
 }
 function bindNoiseHover(cv, draw) {
@@ -658,7 +724,13 @@ bindNoiseHover($('fl-nz-canvas'), drawFlightNoise);
 let prefs = null;
 async function loadPrefs() {
   prefs = await invoke('get_prefs');
+  $('set-auto').checked = prefs.auto_record !== false;
 }
+$('set-auto').addEventListener('change', async (e) => {
+  const on = e.target.checked;
+  prefs = { ...(await invoke('get_prefs')), auto_record: on };
+  await invoke('set_prefs', { p: prefs });
+});
 
 // ---- Developer: injected packet loss (not saved: off whenever the app starts)
 async function setInjection(pct, burst) {
@@ -699,7 +771,6 @@ $('change-dir').addEventListener('click', e => chooseRecordingFolder(e.currentTa
   await loadSessions();
 }));
 $('open-other').addEventListener('click', e => chooseRecordingFolder(e.currentTarget, 'pick_flight', openFlight));
-$('fl-folder').addEventListener('click', () => { if (flightDir) showInExplorer(flightDir, $('fl-action-status')); });
 function drawRec() {
   const r = st.recording;
   $('rec-chip').hidden = !r;
@@ -721,12 +792,11 @@ let exportOsd = (() => {
 })();
 function setExportOsd(on) {
   exportOsd = !!on;
-  $('rec-export-osd').checked = exportOsd;
   $('fl-export-osd').checked = exportOsd;
   try { localStorage.setItem('export.osd', exportOsd ? '1' : '0'); } catch (_) {}
 }
 setExportOsd(exportOsd);
-['rec-export-osd', 'fl-export-osd'].forEach((id) => $(id).addEventListener('change', (e) => setExportOsd(e.target.checked)));
+['fl-export-osd'].forEach((id) => $(id).addEventListener('change', (e) => setExportOsd(e.target.checked)));
 async function loadSessions() {
   let list;
   try { list = await invoke('sessions'); }
@@ -736,23 +806,72 @@ async function loadSessions() {
   tb.innerHTML = '';
   for (const s of list) {
     const tr = document.createElement('tr');
-    const link = s.link_pct == null ? '–' : `${fmtNum(s.link_pct, s.link_pct > 99 && s.link_pct < 100 ? 2 : 1)} % · ${s.problems} problem${s.problems === 1 ? '' : 's'}`;
-    tr.innerHTML = `<td>${day(s.start)} ${clock(s.start)}</td><td>${mmss(s.duration)}</td><td class="${s.problems ? 'warn-t' : ''}">${link}</td><td>${bytes(s.bytes)}</td><td class="acts"></td>`;
+    const link = s.link_pct == null ? '–' : `${fmtNum(s.link_pct, s.link_pct > 99 && s.link_pct < 100 ? 2 : 1)} %` +
+      `<div class="small">${s.problems} problem${s.problems === 1 ? '' : 's'}</div>`;
+    tr.innerHTML = `<td class="when"></td><td>${mmss(s.duration)}</td><td class="${s.problems ? 'warn-t' : ''}">${link}</td><td class="nw">${bytes(s.bytes)}</td><td class="acts"></td>`;
+    showWhen(tr.firstChild, s);
     const acts = tr.lastChild;
-    const open = document.createElement('button'); open.className = 'btn small primary'; open.textContent = s.replayable ? 'Open replay' : 'View stats';
-    open.addEventListener('click', () => openFlight(s.dir));
-    acts.appendChild(open);
-    if (s.replayable) {
-      const ex = document.createElement('button'); ex.className = 'btn small'; ex.textContent = exporting[s.dir] || 'Export video…';
-      ex.dataset.dir = s.dir;
-      ex.disabled = !!exporting[s.dir];
-      ex.addEventListener('click', () => exportVideo(s.dir, s.start, s.start + s.duration));
-      acts.appendChild(ex);
-    } else {
-      const n = document.createElement('span'); n.className = 'faint small'; n.textContent = ' statistics only'; acts.appendChild(n);
+    if (s.duration > 0 || s.link_pct != null) {
+      const open = document.createElement('button'); open.className = 'btn small primary'; open.textContent = s.replayable ? 'Open replay' : 'View stats';
+      open.addEventListener('click', () => openFlight(s.dir));
+      acts.appendChild(open);
+    } else {  // stopped before the first statistics row: nothing to replay
+      const n = document.createElement('span'); n.className = 'faint small'; n.textContent = 'empty '; acts.appendChild(n);
     }
+    if (st?.recording?.dir === s.dir) {  // still being written: not renamed or deleted under the recorder
+      const n = document.createElement('span'); n.className = 'faint small'; n.textContent = ' recording'; acts.appendChild(n);
+      tb.appendChild(tr);
+      continue;
+    }
+    const ren = document.createElement('button'); ren.className = 'btn small'; ren.textContent = 'Rename';
+    ren.addEventListener('click', () => renameRow(tr.firstChild, s));
+    const del = document.createElement('button'); del.className = 'btn small'; del.textContent = 'Delete';
+    del.title = 'Moves the recording folder to the Recycle Bin';
+    del.addEventListener('click', () => deleteRow(del, s));
+    acts.append(ren, del);
     tb.appendChild(tr);
   }
+}
+function showWhen(td, s) {
+  td.innerHTML = '';
+  if (s.label) { const b = document.createElement('div'); b.className = 'label'; b.textContent = s.label; td.appendChild(b); }
+  td.append(`${day(s.start)} ${clock(s.start)}`);
+}
+function renameRow(td, s) {
+  if (td.querySelector('input')) return;
+  const inp = document.createElement('input');
+  inp.value = s.label || ''; inp.placeholder = 'Name, e.g. Field test 4 km'; inp.maxLength = 60;
+  td.innerHTML = ''; td.appendChild(inp); inp.focus(); inp.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return; done = true;
+    if (save && inp.value.trim() !== (s.label || '')) {
+      try { await invoke('rename_flight', { dir: s.dir, label: inp.value }); }
+      catch (e) { msg($('saved-status'), 'Could not rename: ' + e, false); }
+      loadSessions();
+    } else showWhen(td, s);
+  };
+  inp.addEventListener('keydown', (e) => {
+    e.stopPropagation(); // typing a name must not trigger the app's shortcuts
+    if (e.key === 'Enter') finish(true);
+    if (e.key === 'Escape') finish(false);
+  });
+  inp.addEventListener('blur', () => finish(true));
+}
+// two clicks: the first arms the button for a few seconds
+async function deleteRow(btn, s) {
+  if (!btn.dataset.armed) {
+    btn.dataset.armed = '1'; btn.textContent = 'Delete?'; btn.title = 'Click again to move it to the Recycle Bin'; btn.classList.add('danger');
+    setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = 'Delete'; btn.classList.remove('danger'); } }, 4000);
+    return;
+  }
+  btn.disabled = true;
+  try {
+    await invoke('delete_flight', { dir: s.dir });
+    if (flightDir === s.dir) { flight = null; flightDir = null; openedReplayDir = null; }
+    msg($('saved-status'), `Moved ${s.label || s.name} to the Recycle Bin.`, true);
+  } catch (e) { msg($('saved-status'), 'Could not delete: ' + e, false); }
+  loadSessions();
 }
 async function exportVideo(dir, from, to) {
   if (exporting[dir]) return;
@@ -801,9 +920,9 @@ async function openFlight(dir, loaded) {
   try { flight = loaded || await invoke('open_flight', { dir }); } catch (e) { msg($('saved-status'), 'Could not open recording: ' + e, false); return; }
   flightDir = dir;
   openedReplayDir = flight.summary.replayable ? dir : null;
-  $('nav-flight').hidden = false;
   const s = flight.summary;
-  $('fl-title').textContent = `Flight ${day(s.start)} ${clock(s.start)}`;
+  $('fl-title').textContent = s.label || `Recording ${day(s.start)} ${clock(s.start)}`;
+  $('fl-length').textContent = s.duration > 0 ? mmss(s.duration) : '';
   const tiles = [
     ['LINK', s.link_pct == null ? '–' : fmtNum(s.link_pct, 1) + ' %'],
     ['PROBLEMS', String(flight.problems.length), flight.problems.length ? 'warn' : 'ok'],
@@ -834,21 +953,6 @@ async function openFlight(dir, loaded) {
   $('fl-export-msg').textContent = '';
   location.hash = '#flight'; show();
 }
-async function controlFlight(action) {
-  try {
-    if (action === 'play' && st?.replay?.dir !== flightDir && openedReplayDir !== flightDir) {
-      await invoke('open_flight', { dir: flightDir });
-      openedReplayDir = flightDir;
-    }
-    if (action === 'live') openedReplayDir = null;
-    await invoke('replay_control', { action, value: null });
-    $('fl-action-status').textContent = '';
-  } catch (e) { $('fl-action-status').textContent = String(e); }
-}
-$('fl-play').addEventListener('click', () => {
-  controlFlight(st?.replay?.dir === flightDir && st.replay.playing ? 'pause' : 'play');
-});
-$('fl-live').addEventListener('click', () => controlFlight('live'));
 function flightRange() { const s = flight.summary; return [s.start, s.start + Math.max(1, s.duration)]; }
 function replayPos() {
   const r = st && st.replay;
@@ -885,16 +989,12 @@ function drawFlight() {
   if ($('page-flight').hidden || !flight) return;
   const s = flight.summary, [a, b] = flightRange();
   const r = st && st.replay && st.replay.dir === flightDir ? st.replay : null;
-  $('fl-play').disabled = !s.replayable;
-  const playLabel = r?.playing ? 'Pause replay' : r?.ended ? 'Replay from start' : 'Play in viewer';
-  if ($('fl-play').textContent !== playLabel) $('fl-play').textContent = playLabel;
-  $('fl-live').disabled = !st?.replay;
-  $('fl-sub').textContent = `${mmss(s.duration)} · ` + (r ? (r.error ? r.error : r.ended ? 'ended in the viewer' : r.playing ? `playing in the viewer${r.speed !== 1 ? ' at ' + r.speed + '×' : ''}` : 'paused in the viewer')
-    : s.replayable ? 'Click the timeline to jump to a time' : 'statistics only');
+  if (r?.error && $('fl-action-status').textContent !== r.error) $('fl-action-status').textContent = r.error;
   const { g, W, H } = canvasCtx(cvF);
   const series = new Map(flight.series);
-  const keys = chosen('flight').filter(k => k === MEDIAN_NOISE || series.has(k));
-  const L = 52, R = W - 10, Tp = 12, B = H - 22;
+  const keys = chosen('flight').filter(k => k === MEDIAN_NOISE || k === NOISE_MAP.key || series.has(k));
+  const L = 40, R = W - 4, Tp = 12, B = H - 22;
+  const weight = (k) => k === NOISE_MAP.key ? 2.5 : 1;  // the heatmap needs height for its frequencies
   const x = (t) => L + (t - a) / (b - a) * (R - L); x.inv = (px) => a + (px - L) / (R - L) * (b - a);
   cvF._x = x;
   g.font = MONO; g.textBaseline = 'middle';
@@ -904,15 +1004,19 @@ function drawFlight() {
     g.fillStyle = C.probBand; g.fillRect(x(p.start), Tp, Math.max(3, x(p.end) - x(p.start)), B - Tp);
     g.fillStyle = C.warn; g.fillRect(x(p.start) - 2, 0, 4, 9);
   }
-  const laneH = (B - Tp) / Math.max(1, keys.length);
+  const unitH = (B - Tp) / Math.max(1, keys.reduce((s2, k) => s2 + weight(k), 0));
   const tipRows = [];
   const hi = flHover != null ? nearest(flight.time, flHover) : -1;
-  keys.forEach((k, li) => {
+  let laneTop = Tp;
+  keys.forEach((k) => {
+    const top = laneTop + 16, bot = laneTop + weight(k) * unitH - 6;
+    laneTop += weight(k) * unitH;
+    if (k === NOISE_MAP.key) { drawNoiseLane(g, x, L, R, top, bot, hi >= 0 ? flight.time[hi] : null, tipRows); return; }
     const f = FIELDS[FIDX[k]], vals = series.get(k) || [];
-    const top = Tp + li * laneH + 16, bot = Tp + (li + 1) * laneH - 6;
     const finite = vals.filter((v) => v != null);
-    const ax = f.unit === '%' ? { lo: 0, hi: 100, ticks: [0, 100] } : niceAxis(Math.min(...finite), Math.max(...finite));
-    const y = (v) => bot - (v - ax.lo) / (ax.hi - ax.lo || 1) * (bot - top);
+    const ax = axisFor(f, finite);
+    const y = (v) => bot - (Math.max(ax.lo, Math.min(ax.hi, v)) - ax.lo) / (ax.hi - ax.lo || 1) * (bot - top);
+    zones(g, ax, y, L, R);
     g.strokeStyle = C.grid; g.lineWidth = 1; g.beginPath(); g.moveTo(L, Math.round(bot) + .5); g.lineTo(R, Math.round(bot) + .5); g.stroke();
     g.fillStyle = '#b5c5ce'; g.textAlign = 'left'; g.font = '12px Helvetica, Arial, sans-serif'; g.fillText(`${f.label} (${f.unit})`, L + 4, top - 8);
     g.font = MONO; g.fillStyle = C.axis; g.textAlign = 'right';
@@ -921,6 +1025,7 @@ function drawFlight() {
       return;
     }
     if (finite.length) { const d = ax.hi - ax.lo < 4 ? 1 : 0; g.fillText(fmtNum(ax.hi, d), L - 6, top + 4); g.fillText(fmtNum(ax.lo, d), L - 6, bot - 4); }
+    if (ax.guide != null) { g.fillText(fmtNum(ax.guide), L - 6, y(ax.guide)); guideLine(g, ax, y, L, R); }
     g.save(); g.beginPath(); g.rect(L, top - 2, R - L, bot - top + 4); g.clip();
     line(g, flight.time, vals, x, y, 3, C.accent, 1.8);
     if (hi >= 0 && vals[hi] != null) {
@@ -932,7 +1037,11 @@ function drawFlight() {
   // time axis
   g.fillStyle = C.axis; g.font = MONO;
   const dur = b - a, step = [10, 30, 60, 120, 300, 600, 900, 1800, 3600].find((s2) => dur / s2 <= 8) || 7200;
-  for (let t = 0; t <= dur; t += step) { g.textAlign = t === 0 ? 'left' : 'center'; g.fillText(mmss(t), x(a + t), H - 8); }
+  for (let t = 0; t <= dur; t += step) {
+    const lbl = mmss(t), hw = g.measureText(lbl).width / 2, px = x(a + t);
+    if (t > 0 && px + hw > R) continue;  // no label past the right edge
+    g.textAlign = t === 0 ? 'left' : 'center'; g.fillText(lbl, px, H - 8);
+  }
   // the replay's cursor
   const pos = replayPos();
   if (pos != null) {
@@ -954,6 +1063,72 @@ function drawFlight() {
     if (prob) tip.querySelector('.warn-t').textContent = prob.text;
   } else tip.hidden = true;
 }
+/** Noise over time: frequency up, time across (the timeline's axis), colour for the median dBm in each second. */
+// fixed in dBm, the same everywhere: dark at -115, blue while quiet, yellow at -105, orange at -100, red from -90
+const NOISE_SCALE = { lo: -115, hi: -90 };
+const dbmAt = (v) => (v - NOISE_SCALE.lo) / (NOISE_SCALE.hi - NOISE_SCALE.lo);
+const NOISE_RAMP = [[0, [12, 22, 32]], [dbmAt(-110), [31, 74, 99]], [dbmAt(-107.5), [143, 198, 229]], [dbmAt(-105), [240, 210, 80]],
+  [dbmAt(-100), [240, 128, 48]], [1, [232, 64, 64]]];
+function noiseColour(t) {
+  t = Math.max(0, Math.min(1, t));
+  const i = NOISE_RAMP.findIndex(([s]) => s >= t), [s1, c1] = NOISE_RAMP[Math.max(0, i - 1)], [s2, c2] = NOISE_RAMP[i];
+  const f = s2 > s1 ? (t - s1) / (s2 - s1) : 0;
+  return c1.map((v, j) => Math.round(v + (c2[j] - v) * f));
+}
+function noiseMapScale() { return NOISE_SCALE; }
+function noiseMapImage(m) {
+  if (m._img) return m._img;
+  const n = m.rows[0]?.length ?? 0, sc = noiseMapScale(m), cv = document.createElement('canvas');
+  cv.width = Math.max(1, m.rows.length); cv.height = Math.max(1, n);
+  const g = cv.getContext('2d'), img = g.createImageData(cv.width, cv.height);
+  m.rows.forEach((row, b) => row.forEach((v, k) => {
+    const o = ((n - 1 - k) * cv.width + b) * 4;  // high frequencies at the top
+    if (v == null) { img.data[o + 3] = 0; return; }
+    const [r, gg, bl] = noiseColour((v - sc.lo) / (sc.hi - sc.lo));
+    img.data[o] = r; img.data[o + 1] = gg; img.data[o + 2] = bl; img.data[o + 3] = 255;
+  }));
+  g.putImageData(img, 0, 0);
+  return (m._img = { cv, sc });
+}
+function drawNoiseLane(g, x, L, R, top, bot, at, tipRows) {
+  const m = flight.noise_map;
+  g.fillStyle = '#b5c5ce'; g.textAlign = 'left'; g.font = '12px Helvetica, Arial, sans-serif';
+  g.fillText(`${NOISE_MAP.label} (MHz, colour dBm)`, L + 4, top - 8);
+  g.font = MONO; g.fillStyle = C.axis;
+  if (!m) { g.textAlign = 'center'; g.fillText('No recorded noise scan for this flight', (L + R) / 2, (top + bot) / 2); return; }
+  const n = m.rows[0].length, lo = m.lo_hz / 1e6, step = m.step_hz / 1e6, hiF = lo + (n - 1) * step;
+  const { cv, sc } = noiseMapImage(m);
+  g.save(); g.beginPath(); g.rect(L, top, R - L, bot - top); g.clip(); g.imageSmoothingEnabled = false;
+  const x0 = x(m.t0), x1 = x(m.t0 + m.rows.length * m.bin_s);
+  g.drawImage(cv, x0, top, x1 - x0, bot - top);
+  g.restore();
+  const yF = (f) => bot - (f - lo + step / 2) / (n * step) * (bot - top);
+  // about four round frequencies on the axis
+  g.textAlign = 'right';
+  const count = (s2) => Math.floor(hiF / s2) - Math.ceil(lo / s2) + 1;
+  const fs = [0.01, 0.02, 0.025, 0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000]
+    .reduce((p, s2) => Math.abs(count(s2) - 4) < Math.abs(count(p) - 4) ? s2 : p);
+  const dec = fs >= 1 && Number.isInteger(fs) ? 0 : String(fs).split('.')[1]?.length ?? 1;
+  for (let i = Math.ceil(lo / fs - 1e-9); i * fs <= hiF + 1e-9; i++) {
+    g.fillText(fmtNum(i * fs, dec), L - 6, Math.max(top + 5, Math.min(bot - 5, yF(i * fs))));
+  }
+  // the link's channels: marks on the frequency axis
+  const k = flight.versions?.link;
+  const plan = k?.freq_hz ? { freq_hz: k.freq_hz, hop: k.hop_channels ? [k.hop_channels, k.hop_spacing_hz] : null } : null;
+  g.fillStyle = C.accent;
+  for (const f of noiseChannels(plan)) if (f >= lo - step / 2 && f <= hiF + step / 2) g.fillRect(L - 4, Math.round(yF(f)) - 1, 4, 2);
+  // the scale, top right
+  const hiLbl = `${sc.hi} dBm`, kw = 90, kx = R - kw - 4 - g.measureText(hiLbl).width - 4, ky = top - 16;
+  for (let i = 0; i < kw; i++) { const [r, gg, bl] = noiseColour(i / (kw - 1)); g.fillStyle = `rgb(${r},${gg},${bl})`; g.fillRect(kx + i, ky, 1, 8); }
+  g.fillStyle = C.axis; g.textAlign = 'right'; g.fillText(`${sc.lo}`, kx - 4, ky + 4); g.textAlign = 'left'; g.fillText(hiLbl, kx + kw + 4, ky + 4);
+  if (at == null) return;
+  const row = m.rows[Math.floor((at - m.t0) / m.bin_s)];
+  const pts = (row || []).map((v, i) => [v, lo + i * step]).filter(([v]) => v != null);
+  if (!pts.length) { tipRows.push('<div class="tr"><span>Noise</span><span>not scanned</span></div>'); return; }
+  const sorted = pts.map(([v]) => v).sort((p, q) => p - q), loud = pts.reduce((p, q) => (q[0] > p[0] ? q : p));
+  tipRows.push(`<div class="tr"><span>Noise, median</span><span>${fmtNum(sorted[sorted.length >> 1], 1)} dBm</span></div>` +
+    `<div class="tr"><span>Loudest</span><span>${fmtNum(loud[0], 1)} dBm at ${fmtNum(loud[1], 1)} MHz</span></div>`);
+}
 function animate() { if (current() === 'flight' && st && st.replay && st.replay.playing) drawFlight(); requestAnimationFrame(animate); }
 
 // ---- state from the app
@@ -966,7 +1141,7 @@ function onState(s) {
   }
   const g = s.ground;
   const who = Object.fromEntries(g.who), board = who.git || who.fw;
-  $('who').textContent = g.port ? `Ground · ${g.port}` + (board ? `\nfirmware ${board.slice(0, 8)}` : '') : (g.error || 'no receiver');
+  $('who').textContent = g.port ? 'Ground' + (board ? `\nfirmware ${board.slice(0, 8)}` : '') : (g.error || 'no receiver');
   drawRec(); drawLink();
   if (current() === 'live') drawLive();
   if (current() === 'flight') { drawFlightNoise(); drawFlight(); }
@@ -980,6 +1155,7 @@ function onState(s) {
   onState(await invoke('state'));
   T.event.listen('tick', (e) => onState(e.payload));
   T.event.listen('flight-opened', (e) => openFlight(e.payload.dir, e.payload.flight));
+  T.event.listen('replay-state', (e) => { if (st && e.payload) { st.replay = e.payload; tickAt = performance.now(); redraw(); } });
   T.event.listen('replay-closed', () => { openedReplayDir = null; if (st) st.replay = null; drawFlight(); });
   show(); animate();
 })().catch((e) => { document.body.insertAdjacentHTML('afterbegin', `<p style="color:#ff8a7e;padding:20px">${e}</p>`); });

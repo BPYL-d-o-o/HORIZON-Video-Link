@@ -37,7 +37,7 @@ with the pair's link ID (from the callsign), Reed-Solomon repair inside the pack
 | `desktop_receiver` | Horizon Receiver for Windows (Rust) |
 | `decoder` | The H.265 decoder: `hz_decoder.dll` of the Windows app (unmodified FFmpeg, reproducible build) |
 | `tools` | Build of the Windows app (`build_desktop_app.sh`) |
-| `micro-VTx` | The micro-VTx: its firmware build (`radio_firmware/src`, board 5), the install over adb, the clang build of `hz_vtx` for hosts without the SDK's x86 gcc |
+| `micro-VTx` | The micro-VTx: its firmware build (`radio_firmware/src`, board 5), the SPI NAND image and flashing (`NAND.md`), the clang build of `hz_vtx` for hosts without the SDK's x86 gcc |
 | `micro-VRx` | The micro-VRx: its receive-only firmware build (`radio_firmware/src`, board 6), USB flashing, the link check |
 | `test`, `*/test` | The tests: each folder's own in its `test/`, the runner and the end-to-end ones in `test/` |
 

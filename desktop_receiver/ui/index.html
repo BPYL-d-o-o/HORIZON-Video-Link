@@ -7,11 +7,10 @@
 </head>
 <body>
 <nav aria-label="Receiver pages">
-  <div class="brand"><img src="img/horizon-star.svg" alt=""><img src="img/horizon-wordmark.svg" alt="Horizon" class="word"><button class="x" id="close" title="Close settings (S or Esc)" aria-label="Close settings">✕</button></div>
+  <div class="brand"><img src="img/horizon-star.svg" alt=""><img src="img/horizon-wordmark.svg" alt="Horizon" class="word"></div>
   <a href="#live" data-page="live" aria-current="page">Live graphs</a>
   <a href="#link" data-page="link">Settings</a>
   <a href="#recordings" data-page="recordings">Recordings</a>
-  <a href="#flight" data-page="flight" id="nav-flight" hidden>Flight</a>
   <div class="grow"></div>
   <div class="who mono" id="who">no receiver</div>
 </nav>
@@ -28,6 +27,13 @@
   </header>
   <div class="tiles" id="live-tiles"></div>
   <div class="counters" id="live-counters" title="Since the app started"></div>
+  <section class="card" id="live-noise" hidden>
+    <div class="row spread noise-head"><h2>Live noise level</h2><span class="small muted">Last 10 s</span></div>
+    <figure class="chart noise"><canvas id="nz-canvas" role="img" aria-label="Noise by frequency over the last 10 seconds: median, and the range of 5 to 95 percent of readings, with the link's channels marked"></canvas><div class="tip" id="nz-tip" hidden></div></figure>
+    <div class="small noise-legend"><span>Median</span><span>5–95 % of readings</span><span>Link channels</span><span id="nz-target" class="muted"></span></div>
+    <div id="nz-est" class="nz-est"></div>
+    <div class="small muted" id="nz-state"></div>
+  </section>
   <div class="charts" id="live-charts"></div>
 </main>
 
@@ -37,26 +43,18 @@
     <div class="row"><span class="dot" id="lk-dot"></span><h2 id="lk-title">No receiver</h2></div>
     <div class="facts">
       <div><span class="k" id="lk-freq-k">FREQUENCY</span><span class="v" id="lk-freq">–</span></div>
-      <div><span class="k" title="What the Air unit's LR2021 chip transmits (a module's amplifier adds its gain)">LR2021 POWER</span><span class="v" id="lk-pwr">–</span></div>
+      <div><span class="k" title="What the Air unit transmits, at the radio chip (a module's amplifier adds its gain)">TX POWER</span><span class="v" id="lk-pwr">–</span></div>
       <div><span class="k">HOPPING</span><span class="v" id="lk-hop">–</span></div>
-      <div><span class="k">RECEIVER</span><span class="v small" id="lk-port">–</span></div>
     </div>
     <div class="muted small" id="lk-profile"></div>
     <div class="muted small" id="lk-search" hidden></div>
     <div id="lk-problems" class="problems-list"></div>
   </section>
   <section class="card">
-    <div class="row spread noise-head"><h2>Noise</h2><span class="small muted">Last 30 s</span></div>
-    <figure class="chart noise"><canvas id="nz-canvas" role="img" aria-label="30-second median, fifth and 95th percentile noise by frequency"></canvas><div class="tip" id="nz-tip" hidden></div></figure>
-    <div class="small noise-legend"><span>Median</span><span>p5</span><span>p95</span><span id="nz-target" class="muted"></span></div>
-    <div id="nz-est" class="nz-est"></div>
-    <div class="small muted" id="nz-state"></div>
-  </section>
-  <section class="card">
     <div><h2>Radio settings</h2>
       <p class="muted" id="lk-edit-help">Connect the Ground to change the radio settings.</p></div>
     <div class="fields">
-      <label title="at the LR2021 chip, −9.5 to 22 dBm in 0.5 dB steps; a module with an amplifier adds its gain. In the 2.4 GHz band it stays at −19.5 dBm.">LR2021 power (dBm)<input id="f-pwr" inputmode="decimal"></label>
+      <label title="at the radio chip, −9.5 to 22 dBm in 0.5 dB steps; a module with an amplifier adds its gain. In the 2.4 GHz band it stays at −19.5 dBm.">Transmit power (dBm)<input id="f-pwr" inputmode="decimal"></label>
       <label id="f-freq-l">Frequency (MHz)<input id="f-freq" inputmode="decimal"></label>
     </div>
     <label class="switch"><input type="checkbox" id="f-hop" role="switch"><span class="track"><span class="knob"></span></span>
@@ -88,10 +86,15 @@
   </section>
   <section class="card">
     <div class="row spread">
-      <div><h2>Flight controller OSD</h2><p class="muted small" id="osd-status">No OSD data received. Optional custom .png / .mcm fonts: %APPDATA%\HorizonReceiver\fonts\</p></div>
+      <div><h2>Flight controller OSD</h2><p class="muted small" id="osd-status">No OSD data received.</p></div>
     </div>
     <label class="switch"><input type="checkbox" id="f-osd" role="switch" checked><span class="track"><span class="knob"></span></span>
       <span><b>Show OSD overlay (O)</b><span class="muted small"> · draws the flight controller's MSP DisplayPort OSD over live and replayed video</span></span></label>
+  </section>
+  <section class="card">
+    <h2>Recording</h2>
+    <label class="switch"><input type="checkbox" id="set-auto" role="switch" checked><span class="track"><span class="knob"></span></span>
+      <span><b>Record automatically</b><span class="muted small"> · starts once the link is good (90 % for 2 s) and runs until you stop it or close the app</span></span></label>
   </section>
   <section class="card">
     <div class="row spread">
@@ -130,8 +133,6 @@
       <button class="btn small" id="open-dir">Show in Explorer</button>
       <button class="btn small" id="change-dir">Change save location…</button>
     </div>
-    <label class="switch"><input type="checkbox" id="rec-export-osd" role="switch" checked><span class="track"><span class="knob"></span></span>
-      <span><b>Include OSD in exports</b><span class="muted small"> · upscales to 720p H.264 with sharp burned-in OSD (larger file; off = fast raw HEVC remux)</span></span></label>
     <p class="small" id="saved-status" role="status"></p>
     <div class="scroll">
       <table>
@@ -145,23 +146,18 @@
 <main id="page-flight" class="page" hidden>
   <header class="row">
     <a href="#recordings">← Recordings</a>
-    <h1 id="fl-title">Flight</h1>
+    <h1 id="fl-title">Recording</h1>
+    <span class="muted" id="fl-length"></span>
     <span class="grow"></span>
     <button class="btn" data-graphs="flight" aria-controls="graphs-pop" aria-expanded="false">Choose graphs…</button>
   </header>
-  <div class="row wrap flight-controls">
-    <button class="btn primary" id="fl-play">Play in viewer</button>
-    <button class="btn" id="fl-live" disabled>Back to live</button>
-    <button class="btn" id="fl-folder">Show in Explorer</button>
-    <span class="small muted" id="fl-sub"></span>
-    <span class="small msg-bad" id="fl-action-status" role="status"></span>
-  </div>
+  <p class="small msg-bad" id="fl-action-status" role="status"></p>
   <div class="tiles small-tiles" id="fl-tiles"></div>
   <p class="small muted mono" id="fl-versions"></p>
   <section class="card" id="fl-noise" hidden>
     <div class="row spread wrap noise-head"><h2>Live noise level</h2><span class="small muted" id="fl-nz-state">Recorded Ground scan</span></div>
-    <figure class="chart noise"><canvas id="fl-nz-canvas" role="img" aria-label="Recorded Ground noise by frequency, with 30-second median, fifth and 95th percentiles at the replay position"></canvas><div class="tip" id="fl-nz-tip" hidden></div></figure>
-    <div class="small noise-legend"><span>Median</span><span>p5</span><span>p95</span><span id="fl-nz-target" class="muted"></span></div>
+    <figure class="chart noise"><canvas id="fl-nz-canvas" role="img" aria-label="Recorded Ground noise by frequency over the 10 seconds before the replay position: median and the range of 5 to 95 percent of readings, with the link's channels marked"></canvas><div class="tip" id="fl-nz-tip" hidden></div></figure>
+    <div class="small noise-legend"><span>Median</span><span>5–95 % of readings</span><span>Link channels</span><span id="fl-nz-target" class="muted"></span></div>
   </section>
   <div class="flight-body">
     <figure class="card timeline"><canvas id="fl-canvas" aria-label="The flight's timeline"></canvas><div class="tip" id="fl-tip" hidden></div></figure>

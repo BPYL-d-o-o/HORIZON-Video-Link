@@ -237,6 +237,8 @@ pub fn problems(t: &Table) -> Vec<Problem> {
 pub struct Summary {
     pub dir: String,
     pub name: String,
+    /// the user's name for it: the folder name after the time stamp ("" if none)
+    pub label: String,
     pub start: f64,
     pub duration: f64,
     pub link_pct: Option<f64>,
@@ -271,6 +273,7 @@ pub fn summarize(dir: &Path, t: Option<&Table>) -> Summary {
         .unwrap_or_default();
     let mut s = Summary {
         dir: dir.to_string_lossy().into_owned(),
+        label: label_of(&name).to_string(),
         name,
         start: 0.0,
         duration: 0.0,
@@ -284,6 +287,8 @@ pub fn summarize(dir: &Path, t: Option<&Table>) -> Summary {
         lost: 0,
         rebuilt: None,
     };
+    // a session without statistics rows: its start from the folder's time stamp
+    s.start = name_start(&s.name).unwrap_or(0.0);
     let Some(t) = t else { return s };
     let Some(time) = t.col("time") else { return s };
     if let (Some(a), Some(b)) = (time.first(), time.last()) {
@@ -310,6 +315,35 @@ pub fn summarize(dir: &Path, t: Option<&Table>) -> Summary {
         }
     }
     s
+}
+
+const STAMP_LEN: usize = "flight_20261209_151446".len();
+
+fn name_start(name: &str) -> Option<f64> {
+    use chrono::TimeZone;
+    let t = chrono::NaiveDateTime::parse_from_str(name.get(7..STAMP_LEN)?, "%Y%m%d_%H%M%S").ok()?;
+    Some(chrono::Local.from_local_datetime(&t).earliest()?.timestamp() as f64)
+}
+
+/// The user's label in a folder name "flight_YYYYMMDD_HHMMSS label".
+pub fn label_of(name: &str) -> &str {
+    // older folders were named by hand with "_" after the stamp
+    name.get(STAMP_LEN..).map(|l| l.trim_start_matches(['_', ' ']).trim_end()).unwrap_or("")
+}
+
+/// The folder name for `label` on the session folder `name`: its time stamp stays (it sorts and lists the folder).
+pub fn renamed(name: &str, label: &str) -> Result<String, String> {
+    let stamp = name.get(..STAMP_LEN).filter(|s| s.starts_with("flight_")).ok_or("not a recording folder")?;
+    let clean: String = label
+        .chars()
+        .map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let clean: String = clean.chars().take(60).collect();
+    let clean = clean.trim_end_matches(['.', ' ']);
+    Ok(if clean.is_empty() { stamp.to_string() } else { format!("{stamp} {clean}") })
 }
 
 /// The sessions in `base` (flight_* folders), newest first.
@@ -345,6 +379,68 @@ pub struct Flight {
     pub time: Vec<f64>,
     /// key -> values (null where empty), only the STAT_FIELDS columns the file has
     pub series: Vec<(String, Vec<Option<f64>>)>,
+    /// the Ground's noise scans over the whole flight (None: no packet capture or no scan in it)
+    pub noise_map: Option<NoiseMap>,
+}
+
+/// Noise over time: the median of each scan point's readings per time bin.
+#[derive(Serialize, Default)]
+pub struct NoiseMap {
+    pub lo_hz: u64,
+    pub step_hz: u64,
+    pub t0: f64,
+    pub bin_s: f64,
+    /// rows[bin][point], dBm (None: not read in that bin)
+    pub rows: Vec<Vec<Option<f32>>>,
+}
+
+/// At most this many time bins: a long flight gets wider bins.
+const NOISE_MAP_BINS: f64 = 1500.0;
+
+/// The scans with the first scan plan of the flight; scans with another plan (range changed mid-flight) are left out.
+pub fn noise_map(path: &Path, t0: f64, duration: f64) -> Option<NoiseMap> {
+    let bin_s = (duration / NOISE_MAP_BINS).ceil().max(1.0);
+    let bins = ((duration / bin_s).floor() as usize + 1).min(NOISE_MAP_BINS as usize + 1);
+    let mut acc: Vec<Vec<Vec<f32>>> = Vec::new();
+    let mut map = NoiseMap { t0, bin_s, ..Default::default() };
+    for line in BufReader::with_capacity(1 << 20, File::open(path).ok()?).lines() {
+        let Ok(line) = line else { break };
+        let Some((t, text)) = line_time(&line) else { continue };
+        if !text.starts_with("N ") {
+            continue;
+        }
+        let crate::engine::Line::Noise { lo_hz, step_hz, n, first, dbm, .. } = crate::engine::noise_line(text) else {
+            continue;
+        };
+        if acc.is_empty() {
+            (map.lo_hz, map.step_hz) = (lo_hz, step_hz);
+            acc = vec![vec![Vec::new(); n]; bins];
+        }
+        if (lo_hz, step_hz, n) != (map.lo_hz, map.step_hz, acc[0].len()) || t < t0 {
+            continue;
+        }
+        let row = &mut acc[(((t - t0) / bin_s) as usize).min(bins - 1)];
+        for (i, v) in dbm.iter().enumerate() {
+            if let Some(v) = v {
+                row[first + i].push(*v);
+            }
+        }
+    }
+    if acc.is_empty() {
+        return None;
+    }
+    map.rows = acc
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .map(|mut v| {
+                    v.sort_by(f32::total_cmp);
+                    v.get(v.len() / 2).copied()
+                })
+                .collect()
+        })
+        .collect();
+    Some(map)
 }
 
 pub fn load_flight(dir: &Path) -> Result<Flight, String> {
@@ -367,6 +463,7 @@ pub fn load_flight(dir: &Path) -> Result<Flight, String> {
         summary: summarize(dir, Some(&t)),
         versions: load_versions(dir),
         problems: problems(&t),
+        noise_map: time.first().zip(time.last()).and_then(|(a, b)| noise_map(&dir.join("packets.rxlog"), *a, b - a)),
         time,
         series,
     })
@@ -438,3 +535,21 @@ mod tests {
         assert!(p[1].text.starts_with("no statistics"));
     }
 }
+
+#[cfg(test)]
+mod label_tests {
+    use super::*;
+    #[test]
+    fn rename_keeps_the_stamp() {
+        let n = "flight_20261209_151446";
+        assert_eq!(renamed(n, "  Field test 4 km ").unwrap(), "flight_20261209_151446 Field test 4 km");
+        assert_eq!(renamed("flight_20261209_151446 old", "a/b:c?.").unwrap(), "flight_20261209_151446 a b c");
+        assert_eq!(renamed(n, "").unwrap(), n);
+        assert_eq!(label_of("flight_20261209_151446 Field test"), "Field test");
+        assert_eq!(label_of(n), "");
+        assert_eq!(label_of("flight_20261204_144940_-3_5dbm"), "-3_5dbm");
+        assert!(name_start(n).is_some_and(|t| t > 1.7e9));
+        assert!(renamed("other", "x").is_err());
+    }
+}
+

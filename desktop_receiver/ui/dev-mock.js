@@ -32,11 +32,11 @@
   }
   const now = () => Date.now() / 1000;
   const start = now() - 3600;
-  let prefs = { flip: 0, out_dir: null, osd_enabled: true };
+  let prefs = { flip: 0, out_dir: null, osd_enabled: true, auto_record: true };
   let replay = null;
-  const sessions = [0, 1, 2].map((i) => {
+  let sessions = [0, 1, 2].map((i) => {
     const s = now() - 86400 * i - 7200 - i * 1800, d = [19, 3250, 752][i];
-    return { dir: `C:\\Users\\pilot\\HorizonReceiver\\flight_${i}`, name: `flight_${i}`, start: s, duration: d, link_pct: [99.9, 99.96, 100][i],
+    return { dir: `C:\\Users\\pilot\\HorizonReceiver\\flight_${i}`, name: `flight_${i}`, label: i === 1 ? 'Field test 4 km' : '', start: s, duration: d, link_pct: [99.9, 99.96, 100][i],
       problems: [1, 2, 0][i], bytes: [2.1e6, 22e6, 5e6][i], replayable: i !== 2, rssi_median: -83, rssi_min: -91, frames: d * 30, lost: [28, 61, 0][i] };
   });
   function flight(dir) {
@@ -47,7 +47,12 @@
       time.push(t); smp.values.forEach((v, i) => series[i][1].push(v));
     }
     const problems = [{ start: s.start + 4, end: s.start + 14, text: 'link down to 70 %, 27 video packets lost' }];
-    return { summary: s, problems: problems.slice(0, s.problems), time, series: series.filter((x) => x[1].some((v) => v != null)) };
+    // noise over time: a quiet band, one busy channel, and a burst across the band
+    const rows = Array.from({ length: Math.floor(s.duration) + 1 }, (_, b) => Array.from({ length: 21 }, (_, i) =>
+      (b * 7 + i) % 23 === 0 ? null : -109 + wave(b + i * 7, 1, 2) + (i === 6 ? 8 : 0) + (b > 5 && b < 12 ? 22 - Math.abs(i - 12) * 2 : 0)));
+    const noise_map = s.replayable ? { lo_hz: 858000000, step_hz: 1000000, t0: s.start, bin_s: 1, rows } : null;
+    return { summary: s, problems: problems.slice(0, s.problems), time, series: series.filter((x) => x[1].some((v) => v != null)), noise_map,
+      versions: { app: 'mock', ground: { fw: 'hat_rx', git: 'e7e9218e' }, air_radio_git: '00000000', link: { freq_hz: 868000000, tx_pwr_dbm: -9.5, hop_channels: 0, hop_spacing_hz: 0 } } };
   }
   let cameraRotation = 0;
   const noiseAt = (t) => ({
@@ -72,7 +77,10 @@
   const handlers = {
     set_camera_orientation: ({ degrees }) => { cameraRotation = degrees; },
     fields: () => FIELDS, state, history: ({ since }) => { const out = []; for (let t = Math.max(start, since + 0.5); t < now(); t += 0.5) out.push(sampleAt(t)); return out; },
-    sessions: () => sessions, open_flight: ({ dir }) => { const f = flight(dir); replay = { dir, name: f.summary.name, start: f.summary.start, end: f.summary.start + f.summary.duration, pos: f.summary.start, playing: true, speed: 1, ended: false, error: '' }; return f; },
+    sessions: () => sessions,
+    rename_flight: ({ dir, label }) => { const s = sessions.find((x) => x.dir === dir); s.label = label.trim(); return dir; },
+    delete_flight: ({ dir }) => { sessions = sessions.filter((x) => x.dir !== dir); },
+    open_flight: ({ dir }) => { const f = flight(dir); replay = { dir, name: f.summary.name, start: f.summary.start, end: f.summary.start + f.summary.duration, pos: f.summary.start, playing: true, speed: 1, ended: false, error: '' }; return f; },
     replay_control: ({ action, value }) => {
       if (action === 'live') replay = null;
       if (!replay) return;
