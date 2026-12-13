@@ -24,6 +24,18 @@ linux_receiver/target/release/hz_rx - < capture.rxlog > video.h265   # a saved c
 by RS / dropped), misses, video packets lost after the block FEC and rebuilt by it, RSSI and SNR. `--log FILE` saves the
 receiver lines, and `hz_rx -` or `micro-VRx/rx_check.py` can replay them.
 
+## Latency
+
+`hz_qgc.sh` gives every access unit the computer's arrival time as its RTP timestamp
+(`-use_wallclock_as_timestamps 1`). Without that option ffmpeg stamps the frames at a fixed 25 fps. The camera
+actually delivers 25–27 fps, so the stamps fall behind real time by ~0.13 s every second (−7.7 s after 60 s). QGC
+then paces playback by those stamps, and the picture lags further behind the longer it runs.
+
+`hz_rx` measures the link delay itself when the transmitter runs with `--stamp`. Set `HZ_CLOCK_OFFSET_US` to the
+transmitter's clock minus this computer's clock: the Luckfox has no RTC or NTP. It then prints
+`latency TX stamp -> AU out` every 2 s. Bench value (pico2, LoRa SF5): median ~100 ms, min ~30, max ~350 ms. Most of
+it is the sender queue: one 17.5 ms slot carries 231 video bytes, and a keyframe needs several slots.
+
 ## QGroundControl
 
 In *Application Settings → General → Video*:
