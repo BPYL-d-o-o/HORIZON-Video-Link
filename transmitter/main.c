@@ -357,6 +357,14 @@ int main(int argc, char **argv) {
         if (slot_known) break;
         hz_sleep(0.05);
     }
+    if (slot_known && slot_s < HZ_SHORT_SLOT_S) {
+        /* short slots: the first value comes from consecutive-slot intervals, biased by poll jitter (1.80 ms for
+         * 1.60); the slot-count estimate (radio_link.h, over >= 0.5 s) replaces it within ~1 s */
+        double t_fine = hz_now() + 1.5;
+        while (hz_now() < t_fine && !g_stop) hz_sleep(0.05);
+        double st, a;
+        hz_link_snapshot(&link, &st, &slot_s, &a, &slot_known);
+    }
     bool use_saved_radio = false;
     {
         hz_who_t w;
