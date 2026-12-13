@@ -44,8 +44,9 @@ void hz_guard_stop(void) {  // before a reboot on purpose, or a long time with i
     watchdog_hw->scratch[4] = 0;  // the next boot is not a watchdog reset
 }
 int who_line(char* out, unsigned sz) {
-    return snprintf(out, sz, "W board=%s board_id=%u fw=%s git=%s fmt=%u uid=%s radio=%s%s\n", HZ_BOARD_NAME,
-                    (unsigned)HZ_BOARD, HZ_FW_TARGET, g_fw_git, HZ_OTA_FORMAT, g_id, radio_state_name(), g_reset);
+    return snprintf(out, sz, "W board=%s board_id=%u fw=%s git=%s fmt=%u uid=%s radio=%s mod=%s slot_us=%u%s\n", HZ_BOARD_NAME,
+                    (unsigned)HZ_BOARD, HZ_FW_TARGET, g_fw_git, HZ_OTA_FORMAT, g_id, radio_state_name(), HZ_MOD_NAME,
+                    (unsigned)SLOT_US, g_reset);
 }
 void who_print(void) {
     char l[208];

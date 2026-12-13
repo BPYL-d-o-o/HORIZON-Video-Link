@@ -584,6 +584,28 @@ static void nz_full(void) {
     c_msg("C noise live: back to the link\n");
 }
 
+// Packet status of the last received packet into st (RSSI in half dBm; SNR and frequency offset: LoRa only, FLRC
+// reports neither, so they read 0).
+static void pkt_status(void) {
+#if HZ_MOD == HZ_MOD_FLRC
+    lr20xx_radio_flrc_pkt_status_t ps;
+    if (lr20xx_radio_flrc_get_pkt_status(radio, &ps) == LR20XX_STATUS_OK) {
+        st.rssi2 = 2 * ps.rssi_avg_in_dbm - ps.rssi_avg_half_dbm_count;
+        st.rsig2 = 2 * ps.rssi_sync_in_dbm - ps.rssi_sync_half_dbm_count;
+        st.snr = 0;
+        st.foff = 0;
+    }
+#else
+    lr20xx_radio_lora_packet_status_t ps;
+    if (lr20xx_radio_lora_get_packet_status(radio, &ps) == LR20XX_STATUS_OK) {
+        st.rssi2 = 2 * ps.rssi_pkt_in_dbm - ps.rssi_pkt_half_dbm_count;
+        st.rsig2 = 2 * ps.rssi_signal_pkt_in_dbm - ps.rssi_signal_pkt_half_dbm_count;
+        st.snr = ps.snr_pkt_raw;
+        st.foff = ps.freq_offset_hz;
+    }
+#endif
+}
+
 // Returns 0 if the packet passed CRC and length checks, otherwise the miss reason character.
 static char read_packet(uint32_t irq, uint8_t* p) {
     if (!(irq & LR20XX_SYSTEM_IRQ_RX_DONE)) return 'O';
@@ -594,13 +616,7 @@ static char read_packet(uint32_t irq, uint8_t* p) {
             lr20xx_radio_fifo_get_rx_level(radio, &lv);
             if (lv == PAYLOAD_LEN) {
                 lr20xx_radio_fifo_read_rx(radio, p, PAYLOAD_LEN);
-                lr20xx_radio_lora_packet_status_t ps;
-                if (lr20xx_radio_lora_get_packet_status(radio, &ps) == LR20XX_STATUS_OK) {
-                    st.rssi2 = 2 * ps.rssi_pkt_in_dbm - ps.rssi_pkt_half_dbm_count;
-                    st.rsig2 = 2 * ps.rssi_signal_pkt_in_dbm - ps.rssi_signal_pkt_half_dbm_count;
-                    st.snr = ps.snr_pkt_raw;
-                    st.foff = ps.freq_offset_hz;
-                }
+                pkt_status();
                 return 'E';
             }
         }
@@ -615,13 +631,7 @@ static char read_packet(uint32_t irq, uint8_t* p) {
         return 'L';
     }
     lr20xx_radio_fifo_read_rx(radio, p, PAYLOAD_LEN);
-    lr20xx_radio_lora_packet_status_t ps;
-    if (lr20xx_radio_lora_get_packet_status(radio, &ps) == LR20XX_STATUS_OK) {
-        st.rssi2 = 2 * ps.rssi_pkt_in_dbm - ps.rssi_pkt_half_dbm_count;
-        st.rsig2 = 2 * ps.rssi_signal_pkt_in_dbm - ps.rssi_signal_pkt_half_dbm_count;
-        st.snr = ps.snr_pkt_raw;
-        st.foff = ps.freq_offset_hz;
-    }
+    pkt_status();
     return 0;
 }
 
@@ -804,7 +814,7 @@ static void run_rx(void) {
                 report(true);
                 if (!sent) {
                     // the ident ends ~3.2 ms into the slot; give up at 6 ms (the next packet starts at the slot's end)
-                    uint64_t until = end - AIR_US + 6000u;
+                    uint64_t until = end - AIR_US + (AIR_US > 6500u ? 6000u : AIR_US - 500u);
                     bool got = false;
                     uint32_t irq = 0;
                     while (time_us_64() < until) {
