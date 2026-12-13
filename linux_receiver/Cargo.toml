@@ -1,0 +1,12 @@
+[package]
+name = "hz_rx"
+version = "0.1.0"
+edition = "2021"
+description = "Horizon receiver for Linux: the Ground's USB serial -> desktop_receiver's engine (block FEC) -> H.265 Annex-B"
+license = "MIT"
+
+[[bin]]
+name = "hz_rx"
+path = "src/main.rs"
+
+[dependencies]
