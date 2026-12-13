@@ -9,6 +9,8 @@
 //                         (micro-VTx/, target micro_vtx)
 //   HZ_BOARD_MICRO_VRX 6  micro-VRx: RP2354A + bare LR2021 USB receiver, RECEIVE ONLY (micro-VRx/, target micro_vrx)
 //   HZ_BOARD_XIAO    7  hand-built receiver: Seeed XIAO RP2350 and Seeed Wio-LR2021 (xiao_rx)
+//   HZ_BOARD_PICO2_CORE2021 8  bench set: Raspberry Pi Pico 2 + Waveshare Core2021-HF (LR2021, 32 MHz crystal) by
+//                         wires; transmitter with a Luckfox Pico Mini as host (pico2_tx), or USB receiver (pico2_rx)
 #pragma once
 
 #include "hardware/spi.h"
@@ -19,11 +21,36 @@
 #define HZ_BOARD_MICRO_VTX 5
 #define HZ_BOARD_MICRO_VRX 6
 #define HZ_BOARD_XIAO   7
+#define HZ_BOARD_PICO2_CORE2021 8
 #ifndef HZ_BOARD
 #define HZ_BOARD HZ_BOARD_HAT
 #endif
 
-#if HZ_BOARD == HZ_BOARD_MICRO_VTX
+#if HZ_BOARD == HZ_BOARD_PICO2_CORE2021
+#define HZ_BOARD_NAME   "pico2-core2021"
+// Waveshare Core2021-HF (SKU 34522) on a Raspberry Pi Pico 2, wired by hand; the same radio pins as the mLRS Pico2
+// target (karu2003/mLRS, branch Pico2). The module has a 32 MHz crystal (no TCXO), no RF switch or PA/LNA, and only
+// DIO7, DIO8 and DIO11 reach its pads: IRQ = DIO11. Powered from the Pico 2's 3V3(OUT).
+#define RADIO_SPI       spi0
+#define PIN_RADIO_MISO  16  // SPI0 RX  <- module pad 11
+#define PIN_RADIO_NSS   17  // plain GPIO chip-select -> pad 14
+#define PIN_RADIO_SCK   18  // SPI0 SCK -> pad 13
+#define PIN_RADIO_MOSI  19  // SPI0 TX  -> pad 12
+#define PIN_RADIO_BUSY  20  // input, no pull <- pad 9
+#define PIN_RADIO_IRQ   21  // input, no pull <- pad 3 (LR2021 DIO11)
+#define PIN_RADIO_RESET 22  // output, active low -> pad 10
+#define PIN_LED         25  // the Pico 2's green LED, high = on
+#define RADIO_IRQ_DIO   LR20XX_SYSTEM_DIO_11
+#define RADIO_NO_TCXO   1   // crystal: no SetTcxoMode
+#define RADIO_NO_FRONT_END 1
+// Host link (pico2_tx): the Luckfox Pico Mini's SPI0 (M0) master, mode 0, a PIO state machine is the slave
+// (LR2021_video_link docs/hardware-wiring.md). GP11 (READY to Luckfox pin 10) is not used by this protocol and stays
+// an input.
+#define PIN_HOST_SCK    14  // <- Luckfox pin 7, GPIO1_C1 SPI0_M0_CLK
+#define PIN_HOST_RX     12  // <- Luckfox pin 8, GPIO1_C2 SPI0_M0_MOSI (video records into the RP2350)
+#define PIN_HOST_TX     15  // -> Luckfox pin 9, GPIO1_C3 SPI0_M0_MISO (status frame out of the RP2350)
+#define PIN_HOST_CS     13  // <- Luckfox pin 6, GPIO1_C0 SPI0_M0_CS0
+#elif HZ_BOARD == HZ_BOARD_MICRO_VTX
 #define HZ_BOARD_NAME   "micro-vtx"
 // Radio: LR2021 on SPI0, the same GPIOs as the Horizon HAT (TCXO 1.8 V, IRQ = DIO9, DIO6 = LF RF switch: the defaults
 // below). No module CE pin, no status LED (GP13 is the host's chip-select).
