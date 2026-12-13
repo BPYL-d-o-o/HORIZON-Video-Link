@@ -45,6 +45,8 @@ set(HZ_USB_PRODUCT_micro_vrx "Horizon micro-VRx receiver")
 set(HZ_USB_PRODUCT_hat_tx "Horizon HAT transmitter")
 set(HZ_USB_PRODUCT_air_radio "Horizon Dev Air radio")
 set(HZ_USB_PRODUCT_micro_vtx "Horizon micro-VTx radio")
+set(HZ_USB_PRODUCT_pico2_tx "Horizon Pico2 Core2021 transmitter")
+set(HZ_USB_PRODUCT_pico2_rx "Horizon Pico2 Core2021 receiver")
 
 function(hz_target name)
     add_executable(${name} src/main.c src/common.c src/tx.c src/rx.c src/radio.c src/radio_hal.c src/usb_descriptors.c ${LR20XX_SRC} ${ARGN})
@@ -118,3 +120,16 @@ target_compile_definitions(micro_vtx PRIVATE LIVE_TX HZ_HOST_PIO HZ_BOARD=5 PICO
                            TX_POWER_HALF_DBM=\(${HZ_AIR_TX_POWER}\)
                            SYS_CLK_HZ=160000000 PLL_SYS_VCO_FREQ_HZ=1440000000 PLL_SYS_POSTDIV1=3 PLL_SYS_POSTDIV2=3)
 target_link_libraries(micro_vtx hardware_dma hardware_pio hardware_flash)
+
+# pico2_tx / pico2_rx: the bench set of a Raspberry Pi Pico 2 (RP2350A, 4 MB flash) and a Waveshare Core2021-HF wired by
+# hand (src/board.h HZ_BOARD 7: crystal, IRQ DIO11, no front end). pico2_tx is the transmitter with a Luckfox Pico Mini
+# as its host (SPI0 M0 -> PIO slave on GP12..15); it also keeps its USB port (text commands, as hat_tx). pico2_rx is
+# the USB receiver. Both run at the stock 150 MHz (radio SPI 15 MHz). Boot TX power: the LR2021 minimum, the boards
+# run from the computer's USB; raise it at run time (hz_vtx --tx-power / service.sh power).
+set(HZ_PICO2_TX_POWER -19 CACHE STRING "pico2_tx boot TX power, 0.5 dBm units (-19..44)")
+hz_target(pico2_tx)
+target_compile_definitions(pico2_tx PRIVATE LIVE_TX HZ_HOST_PIO HZ_BOARD=7 TX_POWER_HALF_DBM=\(${HZ_PICO2_TX_POWER}\))
+target_link_libraries(pico2_tx hardware_dma hardware_pio hardware_flash)
+hz_target(pico2_rx)
+target_compile_definitions(pico2_rx PRIVATE HZ_BOARD=7)
+target_link_libraries(pico2_rx hardware_flash)

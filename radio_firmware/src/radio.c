@@ -126,7 +126,9 @@ int radio_init(void) {
     CHK(3, lr20xx_pram_load_pram_lr2021(radio));
     CHK(4, lr20xx_system_set_reg_mode(radio, LR20XX_SYSTEM_REG_MODE_LDO));
     // TCXO supply per module (board.h RADIO_TCXO_CTRL): 1.8 V on the NiceRF modules, 3.0 V on the Seeed Wio-LR2021
+#ifndef RADIO_NO_TCXO  // (a module with a crystal, board.h)
     CHK(5, lr20xx_system_set_tcxo_mode(radio, RADIO_TCXO_CTRL, 320000));  // 10 ms in 32 MHz steps
+#endif
     CHK(6, lr20xx_system_clear_errors(radio));
 #if HZ_RX_ONLY
     // No PA supply (board.h): every calibration but the PA offset, which fails without it (error bit 11).
