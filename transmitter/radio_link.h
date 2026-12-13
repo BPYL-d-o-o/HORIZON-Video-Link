@@ -22,6 +22,11 @@
 #define HZ_AIR_S (HZ_SLOT_S - HZ_SLOT_MARGIN_S)
 #define HZ_POLL_LEN 72            /* 8 stale prefetched bytes + 2 full status frames */
 #define HZ_DTS 64
+#define HZ_SLOT_MIN_S 0.0008      /* shortest slot measured (FLRC 2.6 Mbit/s: 1.6 ms; LoRa 17.54 ms) */
+/* Slots shorter than this are not fed one record per slot on Linux timing (scheduler jitter is about a slot): the
+ * feeder keeps HZ_SHORT_QUEUE records waiting on the RP2350 instead (its queue holds 24). */
+#define HZ_SHORT_SLOT_S 0.005
+#define HZ_SHORT_QUEUE 6
 
 typedef struct {
     int fd;
@@ -156,7 +161,7 @@ static inline void hz_link_status(hz_link_t *l, const uint8_t *rx, unsigned n) {
     uint16_t cmd_at = (uint16_t)(f[29] | f[30] << 8);
     if (l->seq >= 0 && seq != l->seq) {  /* new slot: the RP2350 publishes seq when the packet starts */
         double t = hz_xfer_mid;
-        if (l->slot_t >= 0 && ((seq - l->seq) & 0xFFFF) == 1 && t - l->slot_t > 0.003 && t - l->slot_t < 1.0) {
+        if (l->slot_t >= 0 && ((seq - l->seq) & 0xFFFF) == 1 && t - l->slot_t > HZ_SLOT_MIN_S && t - l->slot_t < 1.0) {
             l->dts[l->dts_head] = t - l->slot_t;
             l->dts_head = (l->dts_head + 1) % HZ_DTS;
             if (l->ndts < HZ_DTS) l->ndts++;
@@ -463,6 +468,15 @@ static inline void *hz_feeder_thread(void *arg) {
             uint8_t rec[HZ_REC_LEN];
             if (p >= 0 && p <= f->low && hz_sched_next(f->sched, rec)) hz_link_write(l, rec, HZ_REC_LEN, 1);
             else hz_sleep(0.0005);
+            continue;
+        }
+        if (known && slot_s < HZ_SHORT_SLOT_S) {
+            /* short slots: keep a few records queued on the RP2350 (adds HZ_SHORT_QUEUE slots, ~10 ms, of delay) */
+            int p = hz_link_pending(l);
+            uint8_t rec[HZ_REC_LEN];
+            int low = f->low > HZ_SHORT_QUEUE ? f->low : HZ_SHORT_QUEUE;
+            if (p >= 0 && p < low && hz_sched_next(f->sched, rec)) hz_link_write(l, rec, HZ_REC_LEN, 1);
+            else hz_sleep(slot_s / 2);
             continue;
         }
         long n = (long)((now - st) / slot_s);

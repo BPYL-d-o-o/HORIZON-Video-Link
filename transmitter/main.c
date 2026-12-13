@@ -424,8 +424,8 @@ int main(int argc, char **argv) {
     }
     unsigned kbps = o.kbps > 0 ? (unsigned)o.kbps : (unsigned)(o.util * cap_bps / 1000);
     if (kbps < 2) kbps = 2;
-    if (have_link && slot_s < 0.015)
-        printf("hz: WARNING the RP2350 uses %.1f ms slots: not the live transmitter firmware (17.54 ms)\n", slot_s * 1000);
+    if (have_link && slot_s < 0.001)
+        printf("hz: WARNING the RP2350 uses %.1f ms slots: not the live transmitter firmware\n", slot_s * 1000);
     printf("hz: %s, link %.1f kbit/s (slot %.2f ms%s, %s), video %u kbit/s, %ux%u <=%.1f fps, %s %u, "
            "max backlog %u B%s\n", o.spi_dev, cap_bps / 1000, slot_s * 1000,
            slot_known ? "" : ", assumed", fec_txt, kbps, o.width, o.height, o.fps,

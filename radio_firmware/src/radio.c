@@ -25,7 +25,7 @@ const void* const radio = 0;
 
 bool radio_set_freq(uint32_t hz) { return lr20xx_radio_common_set_rf_freq(radio, hz) == LR20XX_STATUS_OK; }
 
-static bool g_hf;
+static bool g_hf = RF_FREQ_HZ >= RADIO_HF_MIN_HZ;  // boot band follows the boot frequency (HZ_FREQ_HZ)
 static uint32_t g_init_hz = RF_FREQ_HZ;
 static int8_t g_req_power = TX_POWER_HALF_DBM;
 bool radio_is_hf(void) { return g_hf; }
