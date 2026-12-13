@@ -51,6 +51,8 @@ typedef struct {
     int slot_known;
     double dts[HZ_DTS];
     unsigned ndts, dts_head;
+    double span_t0;               /* slot length from the slot count over >= 0.5 s (short slots); <0 = not started */
+    int64_t span_seq;
     uint16_t prev[5];
     uint8_t prev_bad;
     int have_prev;
@@ -90,7 +92,7 @@ static inline int hz_link_open(hz_link_t *l, const char *dev, uint32_t hz, uint8
     pthread_mutex_init(&l->spi_lock, NULL);
     pthread_mutex_init(&l->lock, NULL);
     l->depth = -1; l->written = -1; l->evcount = -1; l->seq = -1; l->slot_t = -1; l->ident_toggle = -1;
-    l->slot_s = HZ_SLOT_S; l->air_s = HZ_AIR_S;
+    l->slot_s = HZ_SLOT_S; l->air_s = HZ_AIR_S; l->span_t0 = -1;
     l->last_stat_t = l->acc_change_t = hz_now();
     return 0;
 }
@@ -163,6 +165,24 @@ static inline void hz_link_status(hz_link_t *l, const uint8_t *rx, unsigned n) {
     uint16_t cmd_at = (uint16_t)(f[29] | f[30] << 8);
     if (l->seq >= 0 && seq != l->seq) {  /* new slot: the RP2350 publishes seq when the packet starts */
         double t = hz_xfer_mid;
+        /* Short slots (FLRC 2.6 Mbit/s: 1.6 ms) are polled less often than once per slot, so consecutive-slot
+         * intervals are rare and biased by poll jitter (measured 1.80 ms for 1.597): take the slot length from the
+         * slot count over a longer time instead (span >= 0.5 s, so 0.3 ms of poll jitter is < 0.1 %). */
+        if (l->span_t0 < 0 || t - l->span_t0 > 5.0 || l->seq < 0) { l->span_t0 = t; l->span_seq = l->seq32 + ((seq - l->seq) & 0xFFFF); }
+        else if (t - l->span_t0 >= 0.5) {
+            int64_t n = l->seq32 + ((seq - l->seq) & 0xFFFF) - l->span_seq;
+            if (n > 0) {
+                double m = (t - l->span_t0) / (double)n;
+                if (m > HZ_SLOT_MIN_S && m < HZ_SHORT_SLOT_S) {
+                    if (fabs(m - l->slot_s) > 0.00002) {
+                        l->slot_s = m;
+                        l->air_s = m - HZ_SLOT_MARGIN_S > 0.001 ? m - HZ_SLOT_MARGIN_S : 0.001;
+                    }
+                    l->slot_known = 1;
+                }
+            }
+            l->span_t0 = t; l->span_seq = l->seq32 + ((seq - l->seq) & 0xFFFF);
+        }
         if (l->slot_t >= 0 && ((seq - l->seq) & 0xFFFF) == 1 && t - l->slot_t > HZ_SLOT_MIN_S && t - l->slot_t < 1.0) {
             l->dts[l->dts_head] = t - l->slot_t;
             l->dts_head = (l->dts_head + 1) % HZ_DTS;
@@ -176,7 +196,8 @@ static inline void hz_link_status(hz_link_t *l, const uint8_t *rx, unsigned n) {
                 for (unsigned i = 0; i < l->ndts; i++)
                     if (fabs(s[i] - m) < 0.05 * m) { sum += s[i]; nn++; }  /* drop the odd missed / doubled interval */
                 m = sum / nn;
-                if (fabs(m - l->slot_s) > 0.0004) {
+                if (fabs(m - l->slot_s) > 0.0004 && !(m < HZ_SHORT_SLOT_S && l->slot_s < HZ_SHORT_SLOT_S)) {
+                    /* (short slots: the slot-count estimate above is the accurate one) */
                     l->slot_s = m;
                     l->air_s = m - HZ_SLOT_MARGIN_S > 0.001 ? m - HZ_SLOT_MARGIN_S : 0.001;
                 }
@@ -443,7 +464,7 @@ static inline void *hz_poll_thread(void *arg) {
         pthread_mutex_lock(&l->lock);
         double st = l->slot_t;
         if (st >= 0 && now - st > 3 * l->slot_s + 0.05) {  /* slots stopped / firmware changed: learn the period again */
-            l->slot_known = 0; l->ndts = 0; l->dts_head = 0;
+            l->slot_known = 0; l->ndts = 0; l->dts_head = 0; l->span_t0 = -1;
         }
         if (st >= 0 && l->slot_known) {  /* (while the period is unknown, poll densely: a late change must not be missed) */
             double k = ceil((now - st) / l->slot_s - 0.05);
