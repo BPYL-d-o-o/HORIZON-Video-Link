@@ -9,6 +9,7 @@
 #include "board.h"
 #include "lr20xx_radio_common.h"
 #include "lr20xx_radio_fifo.h"
+#include "lr20xx_radio_flrc.h"
 #include "lr20xx_radio_lora.h"
 #include "lr20xx_system.h"
 #include "hardware/gpio.h"
@@ -37,11 +38,7 @@
 #ifndef AIR_US
 #define AIR_US       AIR_US_LIVE
 #endif
-#ifndef AIR_US_LIVE
-// SetTx -> TX_DONE is ~17.21 ms for a 255 B packet ("air_us=" in the T line), plus ~0.25 ms margin.
-#define AIR_US_LIVE  17470u
-#define SLOT_US_LIVE 17540u
-#endif
+// AIR_US_LIVE / SLOT_US_LIVE per modulation: radio.h
 #define RX_PRE_US    400u     // RX window opens this long before expected packet start
 #define RX_POST_US   500u     // and closes this long after expected packet end
 #define LOST_MISSES  32u      // consecutive misses before re-acquisition (~0.56 s)

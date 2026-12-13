@@ -43,6 +43,9 @@
 #define RADIO_IRQ_DIO   LR20XX_SYSTEM_DIO_11
 #define RADIO_NO_TCXO   1   // crystal: no SetTcxoMode
 #define RADIO_NO_FRONT_END 1
+// 2.4 GHz: no front-end PA after the LR2021 (the NiceRF modules add ~20 dB, hence their -19.5 dBm). -19 = -9.5 dBm at
+// the pin, as the sub-GHz bench power; the LR2021 HF PA goes up to 24 (+12 dBm).
+#define RADIO_HF_POWER  (-19)
 // Host link (pico2_tx): the Luckfox Pico Mini's SPI0 (M0) master, mode 0, a PIO state machine is the slave
 // (LR2021_video_link docs/hardware-wiring.md). GP11 (READY to Luckfox pin 10) is not used by this protocol and stays
 // an input.

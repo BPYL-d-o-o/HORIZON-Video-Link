@@ -48,6 +48,8 @@ set(HZ_USB_PRODUCT_air_radio "Horizon Dev Air radio")
 set(HZ_USB_PRODUCT_micro_vtx "Horizon micro-VTx radio")
 set(HZ_USB_PRODUCT_pico2_tx "Horizon Pico2 Core2021 transmitter")
 set(HZ_USB_PRODUCT_pico2_rx "Horizon Pico2 Core2021 receiver")
+set(HZ_USB_PRODUCT_pico2_tx_flrc "Horizon Pico2 Core2021 transmitter FLRC")
+set(HZ_USB_PRODUCT_pico2_rx_flrc "Horizon Pico2 Core2021 receiver FLRC")
 
 function(hz_target name)
     add_executable(${name} src/main.c src/common.c src/tx.c src/rx.c src/radio.c src/radio_hal.c src/usb_descriptors.c ${LR20XX_SRC} ${ARGN})
@@ -140,3 +142,16 @@ target_link_libraries(pico2_tx hardware_dma hardware_pio hardware_flash)
 hz_target(pico2_rx)
 target_compile_definitions(pico2_rx PRIVATE HZ_BOARD=8)
 target_link_libraries(pico2_rx hardware_flash)
+
+# pico2_tx_flrc / pico2_rx_flrc: the same pair with FLRC instead of LoRa (src/radio.h HZ_MOD): same packets, FEC and
+# over-the-air format, the slot follows the FLRC time on air (520 kbit/s CR 1/2: 8.4 ms instead of 17.54 ms).
+# Both ends must be built with the same HZ_FLRC_KBPS / HZ_FLRC_CR.
+set(HZ_FLRC_KBPS 520 CACHE STRING "FLRC bit rate in kbit/s: 260 325 520 650 1040 1300 2080 2600")
+set(HZ_FLRC_CR 6 CACHE STRING "FLRC coding rate in 12ths: 6 = 1/2, 8 = 2/3, 9 = 3/4, 12 = none")
+hz_target(pico2_tx_flrc)
+target_compile_definitions(pico2_tx_flrc PRIVATE LIVE_TX HZ_HOST_PIO HZ_BOARD=7 TX_POWER_HALF_DBM=\(${HZ_PICO2_TX_POWER}\)
+                           HZ_MOD=1 HZ_FLRC_KBPS=${HZ_FLRC_KBPS} HZ_FLRC_CR=${HZ_FLRC_CR})
+target_link_libraries(pico2_tx_flrc hardware_dma hardware_pio hardware_flash)
+hz_target(pico2_rx_flrc)
+target_compile_definitions(pico2_rx_flrc PRIVATE HZ_BOARD=7 HZ_MOD=1 HZ_FLRC_KBPS=${HZ_FLRC_KBPS} HZ_FLRC_CR=${HZ_FLRC_CR})
+target_link_libraries(pico2_rx_flrc hardware_flash)
