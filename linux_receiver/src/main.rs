@@ -23,11 +23,19 @@ struct Out<W: Write> {
     lost: u64,
     recovered: u64,
     bytes: u64,
+    clock_off_us: i64,
+    link_ms: Vec<f64>,
 }
 
 impl<W: Write> StreamSink for Out<W> {
     fn au(&mut self, au: Vec<u8>, after_gap: bool) {
-        if let Some((data, _sent)) = engine::prepare_au(&au) {
+        if let Some((data, sent)) = engine::prepare_au(&au) {
+            if let Some(sent) = sent {
+                // --stamp on the transmitter: its wall clock (us) when the frame went to the radio controller;
+                // HZ_CLOCK_OFFSET_US = transmitter clock - this clock (both ends without NTP)
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64;
+                self.link_ms.push((now + self.clock_off_us - sent as i64) as f64 / 1000.0);
+            }
             self.aus += 1;
             self.gaps += after_gap as u64;
             self.bytes += data.len() as u64;
@@ -113,7 +121,9 @@ fn main() {
 
     let mut stream = Stream::default();
     let mut idents = IdentAssembler::default();
-    let mut out = Out { w: std::io::stdout().lock(), aus: 0, gaps: 0, lost: 0, recovered: 0, bytes: 0 };
+    let mut out = Out { w: std::io::stdout().lock(), aus: 0, gaps: 0, lost: 0, recovered: 0, bytes: 0,
+        clock_off_us: std::env::var("HZ_CLOCK_OFFSET_US").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
+        link_ms: Vec::new() };
     let (mut ok, mut crc, mut rep, mut miss, mut bad) = (0u64, 0u64, 0u64, 0u64, 0u64);
     let mut rssi = 0f32;
     let mut snr = 0f32;
@@ -162,6 +172,11 @@ fn main() {
                 out.recovered,
                 out.gaps,
             );
+            if !out.link_ms.is_empty() {
+                let mut v = std::mem::take(&mut out.link_ms);
+                v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                eprintln!("hz_rx: latency TX stamp -> AU out (ms): min {:.0} median {:.0} max {:.0}", v[0], v[v.len() / 2], v[v.len() - 1]);
+            }
             last_aus = out.aus;
             last_bytes = out.bytes;
             t_stat = Instant::now();

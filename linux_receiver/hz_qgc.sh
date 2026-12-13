@@ -13,5 +13,5 @@ test -x "$bin" || cargo build --release --manifest-path "$here/Cargo.toml"
 port=${1:-}
 dest=${2:-127.0.0.1:5600}
 "$bin" ${port:+"$port"} --log "${HZ_LOG:-/tmp/hz_rx.log}" |
-    ffmpeg -hide_banner -loglevel warning -fflags nobuffer -flags low_delay -probesize 32 -analyzeduration 0 \
+    ffmpeg -hide_banner -loglevel warning -fflags nobuffer -flags low_delay -probesize 32 -analyzeduration 0 -use_wallclock_as_timestamps 1 \
         -f hevc -i - -c copy -an -f rtp -payload_type 96 "rtp://$dest?pkt_size=1200"
