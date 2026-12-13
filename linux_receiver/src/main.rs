@@ -25,6 +25,69 @@ struct Out<W: Write> {
     bytes: u64,
     clock_off_us: i64,
     link_ms: Vec<f64>,
+    /// the latest VPS / SPS / PPS NAL units (Annex-B, start code included) and the latest access unit with an IDR
+    params: [Vec<u8>; 3],
+    last_idr: Vec<u8>,
+    last_write: Instant,
+    last_keepalive: Option<Instant>,
+    keepalives: u64,
+}
+
+/// H.265 NAL units of an Annex-B access unit: (type, bytes from its start code to the next start code).
+fn nals(au: &[u8]) -> Vec<(u8, &[u8])> {
+    let mut starts = Vec::new();
+    let mut i = 0;
+    while i + 3 <= au.len() {
+        if au[i] == 0 && au[i + 1] == 0 && au[i + 2] == 1 {
+            starts.push(i);
+            i += 3;
+        } else {
+            i += 1;
+        }
+    }
+    let mut v = Vec::new();
+    for (n, &s) in starts.iter().enumerate() {
+        let mut e = starts.get(n + 1).copied().unwrap_or(au.len());
+        // a 4-byte start code of the next NAL: its leading zero belongs to it
+        if n + 1 < starts.len() && e > s && au[e - 1] == 0 {
+            e -= 1;
+        }
+        if s + 3 < au.len() {
+            v.push(((au[s + 3] >> 1) & 0x3f, &au[s..e]));
+        }
+    }
+    v
+}
+
+impl<W: Write> Out<W> {
+    fn write(&mut self, data: &[u8]) {
+        self.last_write = Instant::now();
+        if self.w.write_all(data).and_then(|_| self.w.flush()).is_err() {
+            std::process::exit(0); // the reader went away
+        }
+    }
+    /// QGroundControl restarts its UDP video pipeline when no frame came for 3 s, and that restart sometimes leaves
+    /// the picture ~3.6 s behind for good (QGC 5.1.5, measured). While the link is down the latest keyframe is sent
+    /// again (with the parameter sets) every `every`, so the stream never stops: the screen keeps the last keyframe
+    /// (up to one keyframe interval older than the last picture) until the link is back.
+    fn keepalive(&mut self, after: Duration, every: Duration) {
+        if self.last_idr.is_empty() || self.last_write.elapsed() < after {
+            return;
+        }
+        if self.last_keepalive.is_some_and(|k| k > self.last_write && k.elapsed() < every) {
+            return;
+        }
+        let mut au = Vec::new();
+        for p in &self.params {
+            au.extend_from_slice(p);
+        }
+        au.extend_from_slice(&self.last_idr);
+        self.keepalives += 1;
+        let real = self.last_write;
+        self.write(&au);
+        self.last_write = real; // a repeat is not video: the pause still counts from the last real frame
+        self.last_keepalive = Some(Instant::now());
+    }
 }
 
 impl<W: Write> StreamSink for Out<W> {
@@ -39,9 +102,18 @@ impl<W: Write> StreamSink for Out<W> {
             self.aus += 1;
             self.gaps += after_gap as u64;
             self.bytes += data.len() as u64;
-            if self.w.write_all(&data).and_then(|_| self.w.flush()).is_err() {
-                std::process::exit(0); // the reader went away
+            let mut idr = Vec::new();
+            for (ty, b) in nals(&data) {
+                match ty {
+                    32..=34 => self.params[(ty - 32) as usize] = b.to_vec(),
+                    16..=21 => idr.extend_from_slice(b), // IRAP picture slices (IDR / CRA / BLA)
+                    _ => {}
+                }
             }
+            if !idr.is_empty() {
+                self.last_idr = idr;
+            }
+            self.write(&data);
         }
     }
     fn source(&mut self, lost: bool) {
@@ -123,7 +195,10 @@ fn main() {
     let mut idents = IdentAssembler::default();
     let mut out = Out { w: std::io::stdout().lock(), aus: 0, gaps: 0, lost: 0, recovered: 0, bytes: 0,
         clock_off_us: std::env::var("HZ_CLOCK_OFFSET_US").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
-        link_ms: Vec::new() };
+        link_ms: Vec::new(), params: Default::default(), last_idr: Vec::new(), last_write: Instant::now(),
+        last_keepalive: None, keepalives: 0 };
+    // HZ_KEEPALIVE_MS: repeat the latest keyframe after this long without video (default 1500, 0 = off)
+    let ka_ms: u64 = std::env::var("HZ_KEEPALIVE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(1500);
     let (mut ok, mut crc, mut rep, mut miss, mut bad) = (0u64, 0u64, 0u64, 0u64, 0u64);
     let mut rssi = 0f32;
     let mut snr = 0f32;
@@ -137,6 +212,9 @@ fn main() {
         if let Some(f) = log.as_mut() {
             let _ = f.write_all(&raw);
             let _ = f.write_all(b"\n");
+        }
+        if ka_ms > 0 {
+            out.keepalive(Duration::from_millis(ka_ms), Duration::from_millis(1000));
         }
         let text = String::from_utf8_lossy(&raw);
         let text = text.trim_end_matches('\r');
@@ -164,13 +242,14 @@ fn main() {
         if t_stat.elapsed() >= Duration::from_secs(2) {
             let dt = t_stat.elapsed().as_secs_f32();
             eprintln!(
-                "hz_rx: locked={} fps={:.1} video={:.1} kbit/s | pkts ok={ok} crc_fail={crc} rs_repaired={rep} bad={bad} miss={miss} | video lost={} fec_rebuilt={} gaps={} | rssi={rssi:.1} dBm snr={snr:.1} dB",
+                "hz_rx: locked={} fps={:.1} video={:.1} kbit/s | pkts ok={ok} crc_fail={crc} rs_repaired={rep} bad={bad} miss={miss} | video lost={} fec_rebuilt={} gaps={} keepalive={} | rssi={rssi:.1} dBm snr={snr:.1} dB",
                 locked as u8,
                 (out.aus - last_aus) as f32 / dt,
                 (out.bytes - last_bytes) as f32 * 8.0 / dt / 1000.0,
                 out.lost - out.recovered.min(out.lost),
                 out.recovered,
                 out.gaps,
+                out.keepalives,
             );
             if !out.link_ms.is_empty() {
                 let mut v = std::mem::take(&mut out.link_ms);

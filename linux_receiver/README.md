@@ -60,6 +60,18 @@ gst-launch-1.0 udpsrc port=5600 caps="application/x-rtp,media=video,clock-rate=9
   ! rtph265depay ! h265parse ! avdec_h265 ! videoconvert ! autovideosink sync=false
 ```
 
+### Link loss: the keyframe keep-alive
+
+QGroundControl (5.1.5) stops and restarts its UDP video pipeline when no frame came for 3 s. Sometimes that restart
+runs twice, and afterwards the picture stays ~3.6 s behind until QGC is restarted (measured on the bench: 2 of ~35
+transmitter pauses of 5 s; a second GStreamer player on the same RTP showed the same frames at ~216 ms at the time).
+
+`hz_rx` therefore never lets the stream stop. When no video came for `HZ_KEEPALIVE_MS` (default 1500 ms, `0` = off),
+it sends the latest keyframe again, with the VPS/SPS/PPS, once a second until the link is back. QGC keeps showing a
+still picture either way. With the keep-alive that picture is the latest keyframe, at most one keyframe interval (2 s)
+older than the last frame, and QGC's pipeline is never restarted. `keepalive=` in the statistics counts the repeats.
+`HZ_RTP_EXTRA=HOST:PORT` (hz_qgc.sh) sends the same RTP to a second player as well, for comparisons.
+
 ## Bench result (2026-12-13, board 7: Pico 2 + Core2021-HF)
 
 Setup: `hz_vtx` on a Luckfox Pico Mini B (SC3336) sends through `pico2_tx` at 868 MHz and −9.5 dBm to `pico2_rx` on
