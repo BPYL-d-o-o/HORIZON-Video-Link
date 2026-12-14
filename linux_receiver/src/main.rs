@@ -74,7 +74,10 @@ impl<W: Write> Out<W> {
         if self.last_idr.is_empty() || self.last_write.elapsed() < after {
             return;
         }
-        if self.last_keepalive.is_some_and(|k| k > self.last_write && k.elapsed() < every) {
+        if self
+            .last_keepalive
+            .is_some_and(|k| k > self.last_write && k.elapsed() < every)
+        {
             return;
         }
         let mut au = Vec::new();
@@ -96,8 +99,12 @@ impl<W: Write> StreamSink for Out<W> {
             if let Some(sent) = sent {
                 // --stamp on the transmitter: its wall clock (us) when the frame went to the radio controller;
                 // HZ_CLOCK_OFFSET_US = transmitter clock - this clock (both ends without NTP)
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64;
-                self.link_ms.push((now + self.clock_off_us - sent as i64) as f64 / 1000.0);
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_micros() as i64;
+                self.link_ms
+                    .push((now + self.clock_off_us - sent as i64) as f64 / 1000.0);
             }
             self.aus += 1;
             self.gaps += after_gap as u64;
@@ -193,12 +200,29 @@ fn main() {
 
     let mut stream = Stream::default();
     let mut idents = IdentAssembler::default();
-    let mut out = Out { w: std::io::stdout().lock(), aus: 0, gaps: 0, lost: 0, recovered: 0, bytes: 0,
-        clock_off_us: std::env::var("HZ_CLOCK_OFFSET_US").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
-        link_ms: Vec::new(), params: Default::default(), last_idr: Vec::new(), last_write: Instant::now(),
-        last_keepalive: None, keepalives: 0 };
+    let mut out = Out {
+        w: std::io::stdout().lock(),
+        aus: 0,
+        gaps: 0,
+        lost: 0,
+        recovered: 0,
+        bytes: 0,
+        clock_off_us: std::env::var("HZ_CLOCK_OFFSET_US")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0),
+        link_ms: Vec::new(),
+        params: Default::default(),
+        last_idr: Vec::new(),
+        last_write: Instant::now(),
+        last_keepalive: None,
+        keepalives: 0,
+    };
     // HZ_KEEPALIVE_MS: repeat the latest keyframe after this long without video (default 1500, 0 = off)
-    let ka_ms: u64 = std::env::var("HZ_KEEPALIVE_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(1500);
+    let ka_ms: u64 = std::env::var("HZ_KEEPALIVE_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1500);
     let (mut ok, mut crc, mut rep, mut miss, mut bad) = (0u64, 0u64, 0u64, 0u64, 0u64);
     let mut rssi = 0f32;
     let mut snr = 0f32;
@@ -219,9 +243,20 @@ fn main() {
         let text = String::from_utf8_lossy(&raw);
         let text = text.trim_end_matches('\r');
         match engine::line(text, &mut stream, &mut out, &mut idents) {
-            Line::Packet { ok: good, filler, repaired, crc_failed, radio, .. } => {
+            Line::Packet {
+                ok: good,
+                filler,
+                repaired,
+                crc_failed,
+                radio,
+                ..
+            } => {
                 if !filler {
-                    if good { ok += 1 } else { bad += 1 }
+                    if good {
+                        ok += 1
+                    } else {
+                        bad += 1
+                    }
                 }
                 crc += crc_failed as u64;
                 rep += repaired as u64;
@@ -254,7 +289,12 @@ fn main() {
             if !out.link_ms.is_empty() {
                 let mut v = std::mem::take(&mut out.link_ms);
                 v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-                eprintln!("hz_rx: latency TX stamp -> AU out (ms): min {:.0} median {:.0} max {:.0}", v[0], v[v.len() / 2], v[v.len() - 1]);
+                eprintln!(
+                    "hz_rx: latency TX stamp -> AU out (ms): min {:.0} median {:.0} max {:.0}",
+                    v[0],
+                    v[v.len() / 2],
+                    v[v.len() - 1]
+                );
             }
             last_aus = out.aus;
             last_bytes = out.bytes;
