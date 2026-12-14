@@ -51,6 +51,13 @@ scp linux_receiver/target/armv7-unknown-linux-musleabihf/release/hz_rx root@172.
 sh pico2/install_luckfox_rx.sh luckfox-a
 ```
 
+The Luckfox's USB network is switched from RNDIS to CDC ECM (`pico2/usb_ecm.sh`, `usb_f_ecm.ko` built from the
+Luckfox SDK kernel by `pico2/luckfox_modules/build_ecm.sh`): Android has no RNDIS host driver but takes ECM, and the
+Luckfox hands out an address by DHCP. `hz_rx` sends to the broadcast 172.32.255.255:5600, so a PC (172.32.0.101/16
+set statically), a tablet or a phone gets the picture in QGC (UDP h.265, port 5600) without any setting. Checked: PC
+(184 ms median, as with RNDIS) and a Galaxy Tab S3 (Android 9). Android 9 on Samsung drops Wi-Fi while this Ethernet
+is up.
+
 The service (`/userdata/horizon_rx/service.sh start|stop|status|log`) restarts `hz_rx` if it exits and takes its
 arguments from `/userdata/horizon_rx/horizon_rx.conf` (`HZ_RX_ARGS`: SPI clock, RTP destinations). On the bench the
 video reached QGC again 19 s after `reboot`.

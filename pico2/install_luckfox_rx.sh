@@ -9,6 +9,9 @@
 #   /userdata/horizon_rx/{hz_rx,service.sh}   the receiver (static armv7 musl build) and its keep-alive service
 #   /userdata/horizon_rx/horizon_rx.conf      settings (HZ_RX_ARGS: SPI, RTP destinations); kept if it exists
 #   /etc/init.d/S99horizon_rx                 autostart
+#   /userdata/horizon_rx/{usb_ecm.sh,usb_f_ecm.ko} + one line in /etc/init.d/S50usbdevice (original kept as
+#                                             /userdata/S50usbdevice.orig): USB network as CDC ECM instead of RNDIS,
+#                                             with DHCP, so Android (no RNDIS host driver) can take the video too
 # /userdata has ~0.9 MB: hz_rx is built size-optimised and stripped (~0.6 MB).
 # Before: /etc/luckfox.cfg with SPI0_M0 on (/dev/spidev0.0), rustup target armv7-unknown-linux-musleabihf.
 set -eu
@@ -19,7 +22,7 @@ dir=/userdata/horizon_rx
 on() { ssh -o BatchMode=yes "$host" "$@"; }
 
 if [ "${2:-}" = remove ]; then
-    on "sh $dir/service.sh stop; rm -f /etc/init.d/S99horizon_rx; sync"
+    on "sh $dir/service.sh stop; rm -f /etc/init.d/S99horizon_rx $dir/usb_ecm.sh; [ -f /userdata/S50usbdevice.orig ] && cp /userdata/S50usbdevice.orig /etc/init.d/S50usbdevice; sync"
     echo "RESULT PASS removed"; exit 0
 fi
 build=${HZ_RX_BUILD:-${TMPDIR:-/tmp}/hz_rx_luckfox}
@@ -35,6 +38,10 @@ scp -q "$bin" "$host:$dir/hz_rx"
 scp -q "$here/rx_service.sh" "$host:$dir/service.sh"
 scp -q "$here/S99horizon_rx" "$host:/etc/init.d/S99horizon_rx"
 on "chmod 755 $dir/hz_rx $dir/service.sh /etc/init.d/S99horizon_rx"
+scp -q "$here/usb_ecm.sh" "$here/luckfox_modules/usb_f_ecm.ko" "$host:$dir/"
+on 'f=/etc/init.d/S50usbdevice; [ -f /userdata/S50usbdevice.orig ] || cp $f /userdata/S50usbdevice.orig
+grep -q usb_ecm.sh $f || sed -i "s|^\ttest \$RNDIS_EN = on \&\& syslink_function rndis.gs0|\tif [ -f /userdata/horizon_rx/usb_ecm.sh ]; then . /userdata/horizon_rx/usb_ecm.sh; else test \$RNDIS_EN = on \&\& syslink_function rndis.gs0; fi|" $f
+grep -q usb_ecm.sh $f'
 if ! on "test -f $dir/horizon_rx.conf"; then
     scp -q "$here/horizon_rx.conf" "$host:$dir/horizon_rx.conf"
 fi

@@ -34,6 +34,9 @@ const RTP_MTU: usize = 1200;
 impl Rtp {
     fn new(dests: Vec<String>) -> Rtp {
         let sock = UdpSocket::bind("0.0.0.0:0").expect("UDP socket");
+        // a broadcast destination (e.g. 255.255.255.255:5600) reaches whatever device is on the link, whatever
+        // address it got: a Luckfox on the ground feeding a PC, a tablet or a phone
+        let _ = sock.set_broadcast(true);
         let ssrc = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.subsec_nanos() ^ std::process::id())
