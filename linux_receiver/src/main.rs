@@ -218,11 +218,40 @@ impl<W: Write> StreamSink for Out<W> {
 
 /// The receiver's output over SPI (radio_firmware/src/host_out.c): this side is the master and clocks blocks
 /// continuously; the RP2350 shifts its text lines out on MISO and 0x00 while it has nothing, which is dropped here.
+/// The RP2350 only sees SCK, so a glitch on it (e.g. while the Luckfox boots and the Pico keeps running) shifts its
+/// byte boundary by some bits for good. The reader therefore realigns in software: `shift` bits are taken from the
+/// previous byte, and whenever a block does not look like text it tries all 8 shifts and keeps the best one.
 struct SpiReader {
     f: std::fs::File,
     hz: u32,
     buf: Vec<u8>,
     pos: usize,
+    shift: u32,
+    prev: u8,
+    realigned: u32,
+}
+
+/// share of bytes in `b` that can appear in the receiver's output (text, newline, idle 0x00)
+fn text_share(b: &[u8]) -> f32 {
+    let ok = b
+        .iter()
+        .filter(|&&x| x == 0 || x == b'\n' || x == b'\r' || (0x20..0x7f).contains(&x))
+        .count();
+    ok as f32 / b.len().max(1) as f32
+}
+
+fn realign(raw: &[u8], prev: u8, shift: u32) -> Vec<u8> {
+    if shift == 0 {
+        return raw.to_vec();
+    }
+    let mut p = prev;
+    raw.iter()
+        .map(|&c| {
+            let v = ((u16::from(p) << 8 | u16::from(c)) >> (8 - shift)) as u8;
+            p = c;
+            v
+        })
+        .collect()
 }
 
 #[repr(C)]
@@ -275,6 +304,9 @@ impl SpiReader {
             hz,
             buf: Vec::new(),
             pos: 0,
+            shift: 0,
+            prev: 0,
+            realigned: 0,
         }
     }
 }
@@ -297,8 +329,24 @@ impl Read for SpiReader {
             if unsafe { ioctl(self.f.as_raw_fd(), 0x4020_6b00, &t) } < 0 {
                 return Err(std::io::Error::last_os_error());
             }
+            let mut data = realign(&rx, self.prev, self.shift);
+            if rx.iter().any(|&b| b != 0) && text_share(&data) < 0.98 {
+                let best = (0..8u32)
+                    .map(|s| (s, text_share(&realign(&rx, self.prev, s))))
+                    .fold((self.shift, 0.0f32), |a, b| if b.1 > a.1 { b } else { a });
+                if best.0 != self.shift && best.1 > 0.98 {
+                    self.shift = best.0;
+                    self.realigned += 1;
+                    eprintln!(
+                        "hz_rx: SPI byte boundary realigned: shift {} bits (#{})",
+                        self.shift, self.realigned
+                    );
+                    data = realign(&rx, self.prev, self.shift);
+                }
+            }
+            self.prev = rx[SPI_BLOCK - 1];
             self.buf.clear();
-            self.buf.extend(rx.iter().copied().filter(|&b| b != 0));
+            self.buf.extend(data.into_iter().filter(|&b| b != 0));
             self.pos = 0;
             if self.buf.is_empty() {
                 std::thread::sleep(Duration::from_millis(2)); // nothing queued: about one slot
