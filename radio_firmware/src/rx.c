@@ -29,6 +29,9 @@ static void out_append(const char* s, unsigned n) {
 }
 static void flush_out(void) {
     if (outlen) { fwrite(outbuf, 1, outlen, stdout); fflush(stdout); outlen = 0; }
+#ifdef HZ_HOST_OUT
+    host_out_kick();
+#endif
 }
 
 typedef struct { uint32_t ok, crc, lvl, miss, wrong, acq, late, skip, skip_bad; int rssi2, rsig2, snr, foff; } rx_stats_t;

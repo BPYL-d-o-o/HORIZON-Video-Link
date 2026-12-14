@@ -3,11 +3,11 @@
 The Windows app (`desktop_receiver/`) needs Windows to render and decode. This folder is the same receiver for Linux:
 `hz_rx` compiles the app's own engine (`desktop_receiver/src/engine.rs`) unchanged. That engine repairs packets with
 the in-packet RS code, checks the link ID, rebuilds lost packets with the block FEC and cuts the stream at the AUDs.
-`hz_rx` writes the resulting H.265 to stdout. `hz_qgc.sh` repackages that H.265 as RTP over UDP without re-encoding it,
-so QGroundControl or any RTP player can show it.
+`hz_rx` writes the resulting H.265 to stdout, or with `--rtp` sends it as RTP over UDP itself, without re-encoding it,
+so QGroundControl or any RTP player can show it. `hz_qgc.sh` runs it that way.
 
 ```
-Ground (USB serial) -> hz_rx (engine.rs: RS, link ID, block FEC) -> H.265 Annex-B -> ffmpeg -c copy -> RTP/UDP :5600 -> QGC
+Ground (USB serial, or SPI to a Luckfox) -> hz_rx (engine.rs: RS, link ID, block FEC) -> RTP/UDP :5600 -> QGC
 ```
 
 ## Build and run
@@ -24,11 +24,18 @@ linux_receiver/target/release/hz_rx - < capture.rxlog > video.h265   # a saved c
 by RS / dropped), misses, video packets lost after the block FEC and rebuilt by it, RSSI and SNR. `--log FILE` saves the
 receiver lines, and `hz_rx -` or `micro-VRx/rx_check.py` can replay them.
 
-## On a Luckfox Pico (ground computer)
+## RTP without ffmpeg
 
 `hz_rx --rtp HOST:PORT` sends the video as RTP/UDP itself (RFC 7798, payload type 96, each access unit stamped with
-its arrival time), so no ffmpeg is needed. That is the form for a Luckfox Pico on the ground side: it forwards the
-picture over its USB network to a PC, a tablet or a phone running QGroundControl. `--rtp` can be given twice.
+its arrival time). `--rtp` can be given twice. Without ffmpeg in between the picture comes ~35-50 ms sooner (bench,
+FLRC 2600, lens to QGC, median of 3 x 600 frames: 216 ms through ffmpeg, 168-184 ms with `--rtp`).
+
+## On a Luckfox Pico (ground computer)
+
+The receiver Pico 2 also sends its output over SPI (`pico2_rx` / `pico2_rx_flrc`, `radio_firmware/src/host_out.c`)
+on the same pins and wires as the transmitter's host link (board 8: Luckfox pins 6-10 to GP11-15). A Luckfox Pico
+then runs `hz_rx --spi /dev/spidev0.0 --rtp HOST:PORT` and forwards the picture over its USB network to a PC, a tablet
+or a phone running QGroundControl. USB on the Pico 2 keeps working at the same time.
 
 ```sh
 rustup target add armv7-unknown-linux-musleabihf
@@ -37,22 +44,34 @@ CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld \
 scp linux_receiver/target/armv7-unknown-linux-musleabihf/release/hz_rx root@172.32.0.94:/tmp/
 ```
 
-The binary is static (musl), so it runs on the board's uClibc system as it is. Bench check (Luckfox Pico Mini,
-RV1103): a 22 s capture of FLRC 2600 is processed in 0.9 s of CPU (~4 %), and the RTP stream received on the PC
-decodes to the same 541 pictures, frame for frame (framemd5), as `hz_rx` on the PC.
+```sh
+# on the Luckfox (SPI0 enabled in /etc/luckfox.cfg); --spi-hz default 10 MHz
+/tmp/hz_rx --spi /dev/spidev0.0 --rtp 172.32.0.101:5600
+```
+
+The binary is static (musl), so it runs on the board's uClibc system as it is. The Pico 2 sends 0x00 while it has
+nothing; `hz_rx` drops those and any line with non-printable bytes (`damaged_lines=` in the statistics).
+
+Bench (Luckfox Pico Mini, RV1103, FLRC 2600 at 2.4 GHz): `hz_rx` uses ~8-9 % CPU. Over 12 s, 5749 of 5749 packet lines
+read over SPI at 10 MHz were identical to the same packets read over USB; `video lost=0`. Lens to QGC on the PC:
+
+| Ground path | p10 / median / p90, ms |
+|---|---|
+| Pico 2 -> USB -> PC: `hz_rx` -> ffmpeg -> RTP | 184 / 216 / 264 |
+| Pico 2 -> USB -> PC: `hz_rx --rtp` | 136-152 / 168-184 / 216 |
+| Pico 2 -> SPI -> Luckfox: `hz_rx --rtp` -> USB network -> PC | 136-152 / 184 / 216-232 |
 
 ## Transmitter settings
 
 Run `hz_vtx` with `--columns off` (keyframes every `--keyint` frames, `pico2/horizon_vtx.conf` sets it). The column
-refresh, the transmitter's default, sends a keyframe only at the start: ffmpeg in `hz_qgc.sh` and QGC need one to
-begin, so with it QGC stays at "waiting for video" when it starts after the transmitter.
+refresh, the transmitter's default, sends a keyframe only at the start: QGC needs one to begin, so with it QGC stays
+at "waiting for video" when it starts after the transmitter.
 
 ## Latency
 
-`hz_qgc.sh` gives every access unit the computer's arrival time as its RTP timestamp
-(`-use_wallclock_as_timestamps 1`). Without that option ffmpeg stamps the frames at a fixed 25 fps. The camera
-actually delivers 25–27 fps, so the stamps fall behind real time by ~0.13 s every second (−7.7 s after 60 s). QGC
-then paces playback by those stamps, and the picture lags further behind the longer it runs.
+Every access unit's RTP timestamp is the receiver's arrival time. A fixed frame rate would not do: the camera delivers
+25–27 fps, and stamps at a fixed 25 fps fall behind real time by ~0.13 s every second (−7.7 s after 60 s), which QGC
+turns into a picture that lags further the longer it runs (seen with ffmpeg without `-use_wallclock_as_timestamps`).
 
 `hz_rx` measures the link delay itself when the transmitter runs with `--stamp`. Set `HZ_CLOCK_OFFSET_US` to the
 transmitter's clock minus this computer's clock: the Luckfox has no RTC or NTP. It then prints

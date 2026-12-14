@@ -208,3 +208,8 @@ void radio_start(void (*on_fail)(void), void (*poll)(void));  // radio_init() un
 // tx.c / rx.c
 void tx_main(void);
 void rx_main(void);
+#ifdef HZ_HOST_OUT
+void host_out_init(void);  // host_out.c: receiver output also over SPI
+void host_out_kick(void);
+uint32_t host_out_dropped(void);
+#endif
