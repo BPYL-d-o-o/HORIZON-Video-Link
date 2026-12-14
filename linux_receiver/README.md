@@ -45,9 +45,15 @@ scp linux_receiver/target/armv7-unknown-linux-musleabihf/release/hz_rx root@172.
 ```
 
 ```sh
-# on the Luckfox (SPI0 enabled in /etc/luckfox.cfg); --spi-hz default 10 MHz
+# by hand on the Luckfox (SPI0 enabled in /etc/luckfox.cfg); --spi-hz default 10 MHz
 /tmp/hz_rx --spi /dev/spidev0.0 --rtp 172.32.0.101:5600
+# or as a service started at boot (from the computer): builds, copies, installs /etc/init.d/S99horizon_rx
+sh pico2/install_luckfox_rx.sh luckfox-a
 ```
+
+The service (`/userdata/horizon_rx/service.sh start|stop|status|log`) restarts `hz_rx` if it exits and takes its
+arguments from `/userdata/horizon_rx/horizon_rx.conf` (`HZ_RX_ARGS`: SPI clock, RTP destinations). On the bench the
+video reached QGC again 19 s after `reboot`.
 
 The binary is static (musl), so it runs on the board's uClibc system as it is. The Pico 2 sends 0x00 while it has
 nothing; `hz_rx` drops those and any line with non-printable bytes (`damaged_lines=` in the statistics).
