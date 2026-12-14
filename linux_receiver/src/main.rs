@@ -1,23 +1,97 @@
 //! hz_rx: the Horizon receiver for Linux, without the Windows app.
 //!
 //!   hz_rx [PORT|-] [--log FILE] > video.h265
+//!   hz_rx [PORT|-] [--log FILE] --rtp HOST:PORT [--rtp HOST:PORT]
 //!
 //! Reads the Ground's USB serial lines (radio_firmware/src/rx.c: P / E / M / S / C ...), runs them through the Windows
 //! app's own receiver engine (desktop_receiver/src/engine.rs, compiled in unchanged: in-packet RS repair, link-ID check,
 //! block FEC rebuild, cutting the stream at the access unit delimiters) and writes every access unit to stdout as
 //! H.265 Annex-B, the transmitter's timestamp NAL removed. PORT "-" reads a capture (a file of receiver lines) from
 //! stdin. Statistics go to stderr every 2 s. Pipe stdout into a player or into an RTP sender for QGroundControl
-//! (linux_receiver/README.md).
+//! (linux_receiver/README.md). With --rtp it sends RTP/UDP itself (RFC 7798, payload type 96, the access unit's
+//! arrival time as its timestamp), so no ffmpeg is needed: the form used on a Luckfox Pico as the ground computer.
 #[allow(dead_code)]
 #[path = "../../desktop_receiver/src/engine.rs"]
 mod engine;
 
 use engine::{IdentAssembler, Line, Stream, StreamSink};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::UdpSocket;
 use std::time::{Duration, Instant};
+
+/// RTP/UDP sender for H.265 (RFC 7798): single NAL unit packets, fragmentation units (FU) above `MTU` bytes.
+struct Rtp {
+    sock: UdpSocket,
+    dests: Vec<String>,
+    seq: u16,
+    ssrc: u32,
+    t0: Instant,
+}
+
+const RTP_MTU: usize = 1200;
+
+impl Rtp {
+    fn new(dests: Vec<String>) -> Rtp {
+        let sock = UdpSocket::bind("0.0.0.0:0").expect("UDP socket");
+        let ssrc = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos() ^ std::process::id())
+            .unwrap_or(0x48_5A_52_58);
+        Rtp {
+            sock,
+            dests,
+            seq: 0,
+            ssrc,
+            t0: Instant::now(),
+        }
+    }
+    fn packet(&mut self, marker: bool, ts: u32, payload: &[&[u8]]) {
+        let mut p = Vec::with_capacity(12 + RTP_MTU + 3);
+        p.extend_from_slice(&[0x80, 96 | if marker { 0x80 } else { 0 }]);
+        p.extend_from_slice(&self.seq.to_be_bytes());
+        p.extend_from_slice(&ts.to_be_bytes());
+        p.extend_from_slice(&self.ssrc.to_be_bytes());
+        for part in payload {
+            p.extend_from_slice(part);
+        }
+        for d in &self.dests {
+            let _ = self.sock.send_to(&p, d);
+        }
+        self.seq = self.seq.wrapping_add(1);
+    }
+    /// one access unit (Annex-B); the RTP timestamp is its arrival time at 90 kHz
+    fn send_au(&mut self, au: &[u8]) {
+        let ts = (self.t0.elapsed().as_micros() as u64 * 9 / 100) as u32;
+        let units: Vec<&[u8]> = nals(au)
+            .into_iter()
+            .map(|(_, b)| {
+                let s = if b.len() >= 4 && b[..4] == [0, 0, 0, 1] { 4 } else { 3 };
+                &b[s..]
+            })
+            .filter(|n| n.len() >= 2)
+            .collect();
+        for (k, n) in units.iter().enumerate() {
+            let last = k + 1 == units.len();
+            if n.len() <= RTP_MTU {
+                self.packet(last, ts, &[n]);
+                continue;
+            }
+            let ty = (n[0] >> 1) & 0x3f;
+            let hdr = [(n[0] & 0x81) | (49 << 1), n[1]];
+            let body = &n[2..];
+            let chunks: Vec<&[u8]> = body.chunks(RTP_MTU - 3).collect();
+            for (c, chunk) in chunks.iter().enumerate() {
+                let start = if c == 0 { 0x80 } else { 0 };
+                let end = if c + 1 == chunks.len() { 0x40 } else { 0 };
+                self.packet(last && end != 0, ts, &[&hdr, &[start | end | ty], chunk]);
+            }
+        }
+    }
+}
 
 struct Out<W: Write> {
     w: W,
+    rtp: Option<Rtp>,
     aus: u64,
     gaps: u64,
     lost: u64,
@@ -62,6 +136,10 @@ fn nals(au: &[u8]) -> Vec<(u8, &[u8])> {
 impl<W: Write> Out<W> {
     fn write(&mut self, data: &[u8]) {
         self.last_write = Instant::now();
+        if let Some(r) = self.rtp.as_mut() {
+            r.send_au(data);
+            return;
+        }
         if self.w.write_all(data).and_then(|_| self.w.flush()).is_err() {
             std::process::exit(0); // the reader went away
         }
@@ -161,6 +239,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut port = None;
     let mut log = None;
+    let mut rtp = Vec::new();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -168,8 +247,14 @@ fn main() {
                 i += 1;
                 log = args.get(i).cloned();
             }
+            "--rtp" => {
+                i += 1;
+                rtp.extend(args.get(i).cloned());
+            }
             "-h" | "--help" => {
-                eprintln!("usage: hz_rx [PORT|-] [--log FILE] > video.h265");
+                eprintln!(
+                    "usage: hz_rx [PORT|-] [--log FILE] [--rtp HOST:PORT ...]   (without --rtp: H.265 to stdout)"
+                );
                 return;
             }
             p => port = Some(p.to_string()),
@@ -202,6 +287,7 @@ fn main() {
     let mut idents = IdentAssembler::default();
     let mut out = Out {
         w: std::io::stdout().lock(),
+        rtp: (!rtp.is_empty()).then(|| Rtp::new(rtp.clone())),
         aus: 0,
         gaps: 0,
         lost: 0,

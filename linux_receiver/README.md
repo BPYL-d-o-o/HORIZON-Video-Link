@@ -24,6 +24,23 @@ linux_receiver/target/release/hz_rx - < capture.rxlog > video.h265   # a saved c
 by RS / dropped), misses, video packets lost after the block FEC and rebuilt by it, RSSI and SNR. `--log FILE` saves the
 receiver lines, and `hz_rx -` or `micro-VRx/rx_check.py` can replay them.
 
+## On a Luckfox Pico (ground computer)
+
+`hz_rx --rtp HOST:PORT` sends the video as RTP/UDP itself (RFC 7798, payload type 96, each access unit stamped with
+its arrival time), so no ffmpeg is needed. That is the form for a Luckfox Pico on the ground side: it forwards the
+picture over its USB network to a PC, a tablet or a phone running QGroundControl. `--rtp` can be given twice.
+
+```sh
+rustup target add armv7-unknown-linux-musleabihf
+CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld \
+    cargo build --release --target armv7-unknown-linux-musleabihf --manifest-path linux_receiver/Cargo.toml
+scp linux_receiver/target/armv7-unknown-linux-musleabihf/release/hz_rx root@172.32.0.94:/tmp/
+```
+
+The binary is static (musl), so it runs on the board's uClibc system as it is. Bench check (Luckfox Pico Mini,
+RV1103): a 22 s capture of FLRC 2600 is processed in 0.9 s of CPU (~4 %), and the RTP stream received on the PC
+decodes to the same 541 pictures, frame for frame (framemd5), as `hz_rx` on the PC.
+
 ## Transmitter settings
 
 Run `hz_vtx` with `--columns off` (keyframes every `--keyint` frames, `pico2/horizon_vtx.conf` sets it). The column
