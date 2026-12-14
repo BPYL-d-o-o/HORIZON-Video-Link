@@ -1,4 +1,4 @@
-// Receiver output over SPI to a host computer (HZ_HOST_OUT; board 8: a Luckfox Pico as the ground computer).
+// Receiver output over SPI to a host computer (HZ_HOST_OUT; board 7: a Luckfox Pico as the ground computer).
 //
 // Everything the receiver writes to stdout (the P / M / Z / S / C ... lines, rx.c) also goes into a ring buffer, and
 // a PIO state machine shifts that ring out on MISO while the host clocks the bus: the RP2350 is an SPI slave, mode 0,

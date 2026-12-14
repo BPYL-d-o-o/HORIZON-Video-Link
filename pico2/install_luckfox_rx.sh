@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs the Horizon ground receiver service on a Luckfox Pico wired by SPI to a Pico 2 + Core2021-HF receiver
-# (radio_firmware board 8, target pico2_rx or pico2_rx_flrc, flashed separately from the computer).
+# (radio_firmware board 7, target pico2_rx or pico2_rx_flrc, flashed separately from the computer).
 #
 #   sh pico2/install_luckfox_rx.sh [ssh-host]          default host: luckfox-a (~/.ssh/config)
 #   sh pico2/install_luckfox_rx.sh [ssh-host] remove   stop it, remove the autostart (files in /userdata stay)

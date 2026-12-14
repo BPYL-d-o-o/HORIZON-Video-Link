@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the Pico 2 + Core2021-HF (board 8) firmware for one radio profile, flash both boards over their debug probes
+# Build the Pico 2 + Core2021-HF (board 7) firmware for one radio profile, flash both boards over their debug probes
 # and restart the Luckfox transmitter service.
 #
 #   sh pico2/flash_profile.sh MOD FREQ_HZ [KBPS CR]        e.g.

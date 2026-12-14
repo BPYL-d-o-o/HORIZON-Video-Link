@@ -393,6 +393,7 @@ static inline const char *hz_board_name(unsigned board) {
     case 1: return "hat";
     case 3: return "air";
     case 5: return "micro-vtx";
+    case 7: return "pico2-core2021";
     default: return "unknown";
     }
 }

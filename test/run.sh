@@ -105,7 +105,7 @@ case $what in
     site) step site site ;;
     all) step luckfox_host luckfox_host; step air_scripts air_scripts; step pi_host pi_host; step app app
          step site site; step block_fec block_fec; step parity_skip parity_skip
-         step firmware firmware air_radio micro_vtx hat_tx ground_unit hat_rx micro_vrx xiao_rx ;;
+         step firmware firmware air_radio micro_vtx hat_tx ground_unit hat_rx micro_vrx pico2_tx pico2_rx pico2_tx_flrc pico2_rx_flrc ;;
 esac
 case $what in air|pi-hat|ground-unit|hat-rx|pair) step device device ;; esac
 

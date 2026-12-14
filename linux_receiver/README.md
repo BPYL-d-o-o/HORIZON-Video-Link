@@ -33,7 +33,7 @@ FLRC 2600, lens to QGC, median of 3 x 600 frames: 216 ms through ffmpeg, 168-184
 ## On a Luckfox Pico (ground computer)
 
 The receiver Pico 2 also sends its output over SPI (`pico2_rx` / `pico2_rx_flrc`, `radio_firmware/src/host_out.c`)
-on the same pins and wires as the transmitter's host link (board 8: Luckfox pins 6-10 to GP11-15). A Luckfox Pico
+on the same pins and wires as the transmitter's host link (board 7: Luckfox pins 6-10 to GP11-15). A Luckfox Pico
 then runs `hz_rx --spi /dev/spidev0.0 --rtp HOST:PORT` and forwards the picture over its USB network to a PC, a tablet
 or a phone running QGroundControl. USB on the Pico 2 keeps working at the same time.
 
@@ -132,7 +132,7 @@ still picture either way. With the keep-alive that picture is the latest keyfram
 older than the last frame, and QGC's pipeline is never restarted. `keepalive=` in the statistics counts the repeats.
 `HZ_RTP_EXTRA=HOST:PORT` (hz_qgc.sh) sends the same RTP to a second player as well, for comparisons.
 
-## Bench result (2026-12-13, board 8: Pico 2 + Core2021-HF)
+## Bench result (2026-12-13, board 7: Pico 2 + Core2021-HF)
 
 Setup: `hz_vtx` on a Luckfox Pico Mini B (SC3336) sends through `pico2_tx` at 868 MHz and −9.5 dBm to `pico2_rx` on
 USB.
