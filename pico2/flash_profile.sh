@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the Pico 2 + Core2021-HF (board 7) firmware for one radio profile, flash both boards over their debug probes
+# Build the Pico 2 + Core2021-HF (board 8) firmware for one radio profile, flash both boards over their debug probes
 # and restart the Luckfox transmitter service.
 #
 #   sh pico2/flash_profile.sh MOD FREQ_HZ [KBPS CR]        e.g.
@@ -28,7 +28,8 @@ flrc) prof="flrc$kbps-cr$cr-$freq"; tx=pico2_tx_flrc; rx=pico2_rx_flrc ;;
 esac
 build=${BUILD_ROOT:-$here/build}/$prof
 cmake -S "$src" -B "$build" -DPICO_BOARD=pico2 -DHZ_FREQ_HZ="$freq" -DHZ_FLRC_KBPS="$kbps" -DHZ_FLRC_CR="$cr" >/dev/null
-make -C "$build" -j"$(nproc)" "$tx" "$rx" 2>&1 | grep -E "error|Built target $tx|Built target $rx"
+cmake --build "$build" -j"$(nproc)" --target "$tx" "$rx" >"$build/build.log" 2>&1 || { tail -20 "$build/build.log"; exit 1; }
+echo "$prof: built $tx $rx"
 
 flash() {   # probe elf
     timeout 90 "$OO/openocd" -s "$OO/scripts" -f interface/cmsis-dap.cfg -c "adapter serial $1; adapter speed 5000" \

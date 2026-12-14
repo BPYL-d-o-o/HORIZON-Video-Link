@@ -1,5 +1,5 @@
 #!/bin/sh
-# Horizon transmitter at boot on a Luckfox Pico Mini that drives a Pico 2 + Core2021-HF (board 7, pico2_tx).
+# Horizon transmitter at boot on a Luckfox Pico Mini that drives a Pico 2 + Core2021-HF (board 8, pico2_tx).
 # The Pico 2 is flashed from the computer (debug probe / USB), so unlike S99horizon_vtx this does not touch the radio
 # controller's firmware: it only starts the service (/userdata/horizon_vtx/service.sh, which stops rkipc and keeps
 # hz_vtx running). Installed by pico2/install_luckfox.sh.

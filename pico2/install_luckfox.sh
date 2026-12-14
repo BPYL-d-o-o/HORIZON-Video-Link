@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs the Horizon transmitter service on a Luckfox Pico Mini whose radio controller is a Pico 2 + Core2021-HF
-# (radio_firmware board 7, target pico2_tx, flashed separately from the computer).
+# (radio_firmware board 8, target pico2_tx, flashed separately from the computer).
 #
 #   sh pico2/install_luckfox.sh [ssh-host]        default host: luckfox-b (~/.ssh/config)
 #   sh pico2/install_luckfox.sh [ssh-host] remove  stop it, remove the autostart (files in /userdata stay)

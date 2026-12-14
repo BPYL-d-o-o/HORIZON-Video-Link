@@ -24,6 +24,12 @@ linux_receiver/target/release/hz_rx - < capture.rxlog > video.h265   # a saved c
 by RS / dropped), misses, video packets lost after the block FEC and rebuilt by it, RSSI and SNR. `--log FILE` saves the
 receiver lines, and `hz_rx -` or `micro-VRx/rx_check.py` can replay them.
 
+## Transmitter settings
+
+Run `hz_vtx` with `--columns off` (keyframes every `--keyint` frames, `pico2/horizon_vtx.conf` sets it). The column
+refresh, the transmitter's default, sends a keyframe only at the start: ffmpeg in `hz_qgc.sh` and QGC need one to
+begin, so with it QGC stays at "waiting for video" when it starts after the transmitter.
+
 ## Latency
 
 `hz_qgc.sh` gives every access unit the computer's arrival time as its RTP timestamp
@@ -72,7 +78,7 @@ still picture either way. With the keep-alive that picture is the latest keyfram
 older than the last frame, and QGC's pipeline is never restarted. `keepalive=` in the statistics counts the repeats.
 `HZ_RTP_EXTRA=HOST:PORT` (hz_qgc.sh) sends the same RTP to a second player as well, for comparisons.
 
-## Bench result (2026-12-13, board 7: Pico 2 + Core2021-HF)
+## Bench result (2026-12-13, board 8: Pico 2 + Core2021-HF)
 
 Setup: `hz_vtx` on a Luckfox Pico Mini B (SC3336) sends through `pico2_tx` at 868 MHz and −9.5 dBm to `pico2_rx` on
 USB.
