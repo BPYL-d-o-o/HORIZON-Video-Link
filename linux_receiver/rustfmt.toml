@@ -1,0 +1,2 @@
+# cargo fmt: same style as desktop_receiver
+max_width = 120
