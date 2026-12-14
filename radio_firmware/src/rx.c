@@ -466,6 +466,11 @@ static void report(bool locked) {
                      (unsigned long)st.wrong, (unsigned long)st.late, (unsigned long)st.acq, locked,
                      (unsigned long)out_dropped, (unsigned long)st.skip, (unsigned long)st.skip_bad);
 #endif
+#ifdef HZ_HOST_OUT  // SPI output to the ground Luckfox: byte boundary restored by CS, lines dropped (ring full)
+    if (n > 0 && n < (int)sizeof l)
+        n = n - 1 + snprintf(l + n - 1, sizeof l - (size_t)(n - 1), " spi_resync=%lu spi_dropped=%lu\n",
+                             (unsigned long)host_out_resyncs(), (unsigned long)host_out_dropped());
+#endif
     out_append(l, n);
     if (g_hop.n)  // hopping: plan as hop=n,spacing_hz (fixed: no hop=)
         n = snprintf(l, sizeof l, "C cfg freq_hz=%lu pwr=%d locked=%d hop=%u,%lu link=%u\n", (unsigned long)g_freq_hz,

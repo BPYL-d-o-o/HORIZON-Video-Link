@@ -16,12 +16,19 @@
 //   6 jmp y-- 3
 //   7 wait 1 SCK         bit 0
 //   8 wait 0 SCK         (wrap 8 -> 0)
+// Byte boundary: the state machine counts SCK edges only, so one glitch on SCK (the host rebooting while this side
+// keeps running) would shift every later byte by some bits. CS restores it: at the end of every transfer (CS rising)
+// a clean state machine waits at instruction 3 with Y = 6 (the next byte's bit 7 already on MISO). If it is anywhere
+// else, it is restarted at instruction 0 (the partial byte is lost; it was corrupt anyway) and host_out_resyncs()
+// counts it. Y is read with an exec'd `mov isr, y` + `push` (RX FIFO not joined for that).
+//
 // A DMA channel feeds the state machine's TX FIFO from the ring (8-bit writes fill all byte lanes, so OSR bits 31..24
 // hold the byte); host_out_kick() restarts it with the next contiguous run whenever it is idle. When the host reads
 // nothing, the ring fills and further output is dropped (host_out_dropped()).
 #ifdef HZ_HOST_OUT
 #include "common.h"
 #include "hardware/dma.h"
+#include "hardware/irq.h"
 #include "hardware/pio.h"
 #include "pico/stdio/driver.h"
 
@@ -33,7 +40,8 @@ static unsigned ho_rd, ho_inflight;
 static uint32_t ho_dropped;
 static int ho_dma = -1;
 static PIO ho_pio = pio0;
-static unsigned ho_sm;
+static unsigned ho_sm, ho_off;
+static volatile uint32_t ho_resyncs;
 
 void host_out_kick(void) {
     if (ho_dma < 0 || dma_channel_is_busy((unsigned)ho_dma)) return;
@@ -66,6 +74,26 @@ static stdio_driver_t ho_driver = {
 };
 
 uint32_t host_out_dropped(void) { return ho_dropped; }
+uint32_t host_out_resyncs(void) { return ho_resyncs; }
+
+static void ho_cs_irq(void) {
+    if (!(gpio_get_irq_event_mask(PIN_HOST_CS) & GPIO_IRQ_EDGE_RISE)) return;
+    gpio_acknowledge_irq(PIN_HOST_CS, GPIO_IRQ_EDGE_RISE);
+    if (pio_sm_get_pc(ho_pio, ho_sm) == ho_off + 3) {
+        while (!pio_sm_is_rx_fifo_empty(ho_pio, ho_sm)) (void)pio_sm_get(ho_pio, ho_sm);
+        pio_sm_exec(ho_pio, ho_sm, pio_encode_mov(pio_isr, pio_y));
+        pio_sm_exec(ho_pio, ho_sm, pio_encode_push(false, false));
+        uint32_t y = pio_sm_is_rx_fifo_empty(ho_pio, ho_sm) ? 0xffffffffu : pio_sm_get(ho_pio, ho_sm);
+        if (y == 6) return;  // on the byte boundary
+    }
+    if (!gpio_get(PIN_HOST_CS)) return;  // a new transfer started meanwhile: check again at its end
+    pio_sm_set_enabled(ho_pio, ho_sm, false);
+    pio_sm_restart(ho_pio, ho_sm);
+    pio_sm_exec(ho_pio, ho_sm, pio_encode_set(pio_x, 0));
+    pio_sm_exec(ho_pio, ho_sm, pio_encode_jmp(ho_off));
+    pio_sm_set_enabled(ho_pio, ho_sm, true);
+    ho_resyncs++;
+}
 
 void host_out_init(void) {
     uint16_t p[9];
@@ -80,6 +108,7 @@ void host_out_init(void) {
     p[8] = pio_encode_wait_gpio(false, PIN_HOST_SCK);
     const pio_program_t prog = {.instructions = p, .length = 9, .origin = -1};
     unsigned off = pio_add_program(ho_pio, &prog);
+    ho_off = off;
     ho_sm = (unsigned)pio_claim_unused_sm(ho_pio, true);
 
     pio_gpio_init(ho_pio, PIN_HOST_TX);
@@ -88,7 +117,7 @@ void host_out_init(void) {
     gpio_pull_down(PIN_HOST_SCK);  // mode 0 idles low; no host = no clock
     gpio_init(PIN_HOST_CS);
     gpio_set_dir(PIN_HOST_CS, GPIO_IN);
-    gpio_pull_up(PIN_HOST_CS);     // not used by the protocol
+    gpio_pull_up(PIN_HOST_CS);     // idle high: the end of a transfer realigns the byte boundary
     gpio_init(PIN_HOST_RX);
     gpio_set_dir(PIN_HOST_RX, GPIO_IN);
     gpio_pull_down(PIN_HOST_RX);   // MOSI: the host sends nothing we read
@@ -97,7 +126,6 @@ void host_out_init(void) {
     sm_config_set_out_pins(&c, PIN_HOST_TX, 1);
     sm_config_set_set_pins(&c, PIN_HOST_TX, 1);
     sm_config_set_out_shift(&c, false, false, 32);  // MSB first, explicit pull
-    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
     sm_config_set_wrap(&c, off, off + 8);
     sm_config_set_clkdiv_int_frac(&c, 1, 0);
     pio_sm_init(ho_pio, ho_sm, off, &c);
@@ -112,6 +140,9 @@ void host_out_init(void) {
     channel_config_set_dreq(&d, pio_get_dreq(ho_pio, ho_sm, true));
     dma_channel_configure((unsigned)ho_dma, &d, &ho_pio->txf[ho_sm], ho_ring, 0, false);
     pio_sm_set_enabled(ho_pio, ho_sm, true);
+    gpio_set_irq_enabled(PIN_HOST_CS, GPIO_IRQ_EDGE_RISE, true);
+    gpio_add_raw_irq_handler(PIN_HOST_CS, ho_cs_irq);
+    irq_set_enabled(IO_IRQ_BANK0, true);
     stdio_set_driver_enabled(&ho_driver, true);
 }
 #endif

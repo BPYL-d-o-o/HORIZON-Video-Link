@@ -62,6 +62,11 @@ The service (`/userdata/horizon_rx/service.sh start|stop|status|log`) restarts `
 arguments from `/userdata/horizon_rx/horizon_rx.conf` (`HZ_RX_ARGS`: SPI clock, RTP destinations). On the bench the
 video reached QGC again 19 s after `reboot`.
 
+Byte boundary: the Pico 2 restores it at the end of every SPI transfer (CS rising; `spi_resync=` in its S line),
+and `hz_rx --spi` also realigns in software if blocks stop looking like text. Bench: five 4-clock glitches on SCK,
+each repaired by the next CS (`spi_resync=` +1), no damaged line; a Luckfox reboot with the Pico running needs no
+realignment.
+
 The binary is static (musl), so it runs on the board's uClibc system as it is. The Pico 2 sends 0x00 while it has
 nothing; `hz_rx` drops those and any line with non-printable bytes (`damaged_lines=` in the statistics).
 

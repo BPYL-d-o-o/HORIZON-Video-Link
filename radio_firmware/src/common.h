@@ -212,4 +212,5 @@ void rx_main(void);
 void host_out_init(void);  // host_out.c: receiver output also over SPI
 void host_out_kick(void);
 uint32_t host_out_dropped(void);
+uint32_t host_out_resyncs(void);  // CS found the SPI byte boundary shifted and restored it
 #endif
