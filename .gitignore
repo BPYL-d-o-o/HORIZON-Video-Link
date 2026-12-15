@@ -4,6 +4,7 @@ transmitter/build/
 micro-VTx/build/
 micro-VRx/build/
 luckfox_image/build/
+pico2/build/
 
 # ---- Python environments and packaged apps
 .venv/
