@@ -453,7 +453,7 @@ static void queue_skip(uint32_t seq) {
 static void report(bool locked) {
     if (time_us_32() - last_report < 1000000) return;
     last_report = time_us_32();
-    char l[240];
+    char l[288];
 #if HZ_RX_ONLY  // plus the transmit commands the HAL dropped (must stay 0)
     int n = snprintf(l, sizeof l, "S ok=%lu crc=%lu lvl=%lu miss=%lu wrong=%lu late=%lu acq=%lu locked=%d out_dropped=%lu skip=%lu skip_bad=%lu tx_blocked=%lu\n",
                      (unsigned long)st.ok, (unsigned long)st.crc, (unsigned long)st.lvl, (unsigned long)st.miss,
@@ -470,6 +470,11 @@ static void report(bool locked) {
     if (n > 0 && n < (int)sizeof l)
         n = n - 1 + snprintf(l + n - 1, sizeof l - (size_t)(n - 1), " spi_resync=%lu spi_dropped=%lu\n",
                              (unsigned long)host_out_resyncs(), (unsigned long)host_out_dropped());
+#endif
+#ifdef HZ_CONSOLE_UART  // console UART to the Luckfox: lines it could not keep up with
+    if (n > 0 && n < (int)sizeof l)
+        n = n - 1 + snprintf(l + n - 1, sizeof l - (size_t)(n - 1), " console_dropped=%lu\n",
+                             (unsigned long)console_uart_dropped());
 #endif
     out_append(l, n);
     if (g_hop.n)  // hopping: plan as hop=n,spacing_hz (fixed: no hop=)

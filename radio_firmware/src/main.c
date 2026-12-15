@@ -19,6 +19,9 @@ int main(void) {
 #ifdef HZ_HOST_OUT
     host_out_init();
 #endif
+#ifdef HZ_CONSOLE_UART
+    console_uart_init();
+#endif
     sleep_ms(1500);
     who_print();
 #ifdef LIVE_TX

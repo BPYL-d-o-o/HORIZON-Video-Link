@@ -51,7 +51,7 @@ set(HZ_USB_PRODUCT_pico2_tx_flrc "Horizon Pico2 Core2021 transmitter FLRC")
 set(HZ_USB_PRODUCT_pico2_rx_flrc "Horizon Pico2 Core2021 receiver FLRC")
 
 function(hz_target name)
-    add_executable(${name} src/main.c src/common.c src/tx.c src/rx.c src/host_out.c src/radio.c src/radio_hal.c src/usb_descriptors.c ${LR20XX_SRC} ${ARGN})
+    add_executable(${name} src/main.c src/common.c src/tx.c src/rx.c src/host_out.c src/console_uart.c src/radio.c src/radio_hal.c src/usb_descriptors.c ${LR20XX_SRC} ${ARGN})
     target_include_directories(${name} PRIVATE src third_party/lr20xx_driver/inc)
     target_compile_definitions(${name} PRIVATE LR2021 PICO_STDIO_USB_STDOUT_TIMEOUT_US=2000
                                HZ_FW_TARGET="${name}"
@@ -130,13 +130,13 @@ target_link_libraries(micro_vtx hardware_dma hardware_pio hardware_flash)
 # run from the computer's USB; raise it at run time (hz_vtx --tx-power / service.sh power).
 set(HZ_PICO2_TX_POWER -19 CACHE STRING "pico2_tx boot TX power, 0.5 dBm units (-19..44)")
 hz_target(pico2_tx)
-target_compile_definitions(pico2_tx PRIVATE LIVE_TX HZ_HOST_PIO HZ_BOARD=7 TX_POWER_HALF_DBM=\(${HZ_PICO2_TX_POWER}\))
-target_link_libraries(pico2_tx hardware_dma hardware_pio hardware_flash)
+target_compile_definitions(pico2_tx PRIVATE HZ_CONSOLE_UART LIVE_TX HZ_HOST_PIO HZ_BOARD=7 TX_POWER_HALF_DBM=\(${HZ_PICO2_TX_POWER}\))
+target_link_libraries(pico2_tx hardware_dma hardware_pio hardware_flash hardware_uart)
 # The receivers also send their output over SPI to a Luckfox Pico as the ground computer (src/host_out.c,
 # HZ_HOST_OUT: the same pins as pico2_tx's host link). USB stays as it is.
 hz_target(pico2_rx)
-target_compile_definitions(pico2_rx PRIVATE HZ_BOARD=7 HZ_HOST_OUT)
-target_link_libraries(pico2_rx hardware_flash hardware_dma hardware_pio)
+target_compile_definitions(pico2_rx PRIVATE HZ_CONSOLE_UART HZ_BOARD=7 HZ_HOST_OUT)
+target_link_libraries(pico2_rx hardware_flash hardware_dma hardware_pio hardware_uart)
 
 # pico2_tx_flrc / pico2_rx_flrc: the same pair with FLRC instead of LoRa (src/radio.h HZ_MOD): same packets, FEC and
 # over-the-air format, the slot follows the FLRC time on air (520 kbit/s CR 1/2: 8.4 ms instead of 17.54 ms).
@@ -144,9 +144,9 @@ target_link_libraries(pico2_rx hardware_flash hardware_dma hardware_pio)
 set(HZ_FLRC_KBPS 520 CACHE STRING "FLRC bit rate in kbit/s: 260 325 520 650 1040 1300 2080 2600")
 set(HZ_FLRC_CR 6 CACHE STRING "FLRC coding rate in 12ths: 6 = 1/2, 8 = 2/3, 9 = 3/4, 12 = none")
 hz_target(pico2_tx_flrc)
-target_compile_definitions(pico2_tx_flrc PRIVATE LIVE_TX HZ_HOST_PIO HZ_BOARD=7 TX_POWER_HALF_DBM=\(${HZ_PICO2_TX_POWER}\)
+target_compile_definitions(pico2_tx_flrc PRIVATE HZ_CONSOLE_UART LIVE_TX HZ_HOST_PIO HZ_BOARD=7 TX_POWER_HALF_DBM=\(${HZ_PICO2_TX_POWER}\)
                            HZ_MOD=1 HZ_FLRC_KBPS=${HZ_FLRC_KBPS} HZ_FLRC_CR=${HZ_FLRC_CR})
-target_link_libraries(pico2_tx_flrc hardware_dma hardware_pio hardware_flash)
+target_link_libraries(pico2_tx_flrc hardware_dma hardware_pio hardware_flash hardware_uart)
 hz_target(pico2_rx_flrc)
-target_compile_definitions(pico2_rx_flrc PRIVATE HZ_BOARD=7 HZ_HOST_OUT HZ_MOD=1 HZ_FLRC_KBPS=${HZ_FLRC_KBPS} HZ_FLRC_CR=${HZ_FLRC_CR})
-target_link_libraries(pico2_rx_flrc hardware_flash hardware_dma hardware_pio)
+target_compile_definitions(pico2_rx_flrc PRIVATE HZ_CONSOLE_UART HZ_BOARD=7 HZ_HOST_OUT HZ_MOD=1 HZ_FLRC_KBPS=${HZ_FLRC_KBPS} HZ_FLRC_CR=${HZ_FLRC_CR})
+target_link_libraries(pico2_rx_flrc hardware_flash hardware_dma hardware_pio hardware_uart)

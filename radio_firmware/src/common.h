@@ -208,6 +208,10 @@ void radio_start(void (*on_fail)(void), void (*poll)(void));  // radio_init() un
 // tx.c / rx.c
 void tx_main(void);
 void rx_main(void);
+#ifdef HZ_CONSOLE_UART
+void console_uart_init(void);        // console_uart.c: status lines and commands on a hardware UART
+uint32_t console_uart_dropped(void);  // lines cut short because the UART could not keep up
+#endif
 #ifdef HZ_HOST_OUT
 void host_out_init(void);  // host_out.c: receiver output also over SPI
 void host_out_kick(void);

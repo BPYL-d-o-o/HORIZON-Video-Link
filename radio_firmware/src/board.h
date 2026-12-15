@@ -51,6 +51,10 @@
 #define PIN_HOST_RX     12  // <- Luckfox pin 8, GPIO1_C2 SPI0_M0_MOSI (video records into the RP2350)
 #define PIN_HOST_TX     15  // -> Luckfox pin 9, GPIO1_C3 SPI0_M0_MISO (status frame out of the RP2350)
 #define PIN_HOST_CS     13  // <- Luckfox pin 6, GPIO1_C0 SPI0_M0_CS0
+// Text console (HZ_CONSOLE_UART, src/console_uart.c): UART0 to the Luckfox's UART3_M1 (/dev/ttyS3). The same Luckfox
+// flashes the board over SWD (header pin 15 SWCLK, pin 14 SWDIO), so no debug probe is needed on the bench.
+#define PIN_CONSOLE_TX  0   // -> Luckfox pin 13, GPIO1_D1 UART3_RX_M1
+#define PIN_CONSOLE_RX  1   // <- Luckfox pin 12, GPIO1_D0 UART3_TX_M1
 #elif HZ_BOARD == HZ_BOARD_MICRO_VTX
 #define HZ_BOARD_NAME   "micro-vtx"
 // Radio: LR2021 on SPI0, the same GPIOs as the Horizon HAT (TCXO 1.8 V, IRQ = DIO9, DIO6 = LF RF switch: the defaults
