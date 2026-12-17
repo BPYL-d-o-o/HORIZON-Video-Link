@@ -29,6 +29,9 @@ static void out_append(const char* s, unsigned n) {
 }
 static void flush_out(void) {
     if (outlen) { fwrite(outbuf, 1, outlen, stdout); fflush(stdout); outlen = 0; }
+#ifdef HZ_HOST_OUT
+    host_out_kick();
+#endif
 }
 
 typedef struct { uint32_t ok, crc, lvl, miss, wrong, acq, late, skip, skip_bad; int rssi2, rsig2, snr, foff; } rx_stats_t;
@@ -450,7 +453,7 @@ static void queue_skip(uint32_t seq) {
 static void report(bool locked) {
     if (time_us_32() - last_report < 1000000) return;
     last_report = time_us_32();
-    char l[240];
+    char l[288];
 #if HZ_RX_ONLY  // plus the transmit commands the HAL dropped (must stay 0)
     int n = snprintf(l, sizeof l, "S ok=%lu crc=%lu lvl=%lu miss=%lu wrong=%lu late=%lu acq=%lu locked=%d out_dropped=%lu skip=%lu skip_bad=%lu tx_blocked=%lu\n",
                      (unsigned long)st.ok, (unsigned long)st.crc, (unsigned long)st.lvl, (unsigned long)st.miss,
@@ -462,6 +465,16 @@ static void report(bool locked) {
                      (unsigned long)st.ok, (unsigned long)st.crc, (unsigned long)st.lvl, (unsigned long)st.miss,
                      (unsigned long)st.wrong, (unsigned long)st.late, (unsigned long)st.acq, locked,
                      (unsigned long)out_dropped, (unsigned long)st.skip, (unsigned long)st.skip_bad);
+#endif
+#ifdef HZ_HOST_OUT  // SPI output to the ground Luckfox: byte boundary restored by CS, lines dropped (ring full)
+    if (n > 0 && n < (int)sizeof l)
+        n = n - 1 + snprintf(l + n - 1, sizeof l - (size_t)(n - 1), " spi_resync=%lu spi_dropped=%lu\n",
+                             (unsigned long)host_out_resyncs(), (unsigned long)host_out_dropped());
+#endif
+#ifdef HZ_CONSOLE_UART  // console UART to the Luckfox: lines it could not keep up with
+    if (n > 0 && n < (int)sizeof l)
+        n = n - 1 + snprintf(l + n - 1, sizeof l - (size_t)(n - 1), " console_dropped=%lu\n",
+                             (unsigned long)console_uart_dropped());
 #endif
     out_append(l, n);
     if (g_hop.n)  // hopping: plan as hop=n,spacing_hz (fixed: no hop=)
@@ -614,6 +627,28 @@ static void nz_full(void) {
     c_msg("C noise live: back to the link\n");
 }
 
+// Packet status of the last received packet into st (RSSI in half dBm; SNR and frequency offset: LoRa only, FLRC
+// reports neither, so they read 0).
+static void pkt_status(void) {
+#if HZ_MOD == HZ_MOD_FLRC
+    lr20xx_radio_flrc_pkt_status_t ps;
+    if (lr20xx_radio_flrc_get_pkt_status(radio, &ps) == LR20XX_STATUS_OK) {
+        st.rssi2 = 2 * ps.rssi_avg_in_dbm - ps.rssi_avg_half_dbm_count;
+        st.rsig2 = 2 * ps.rssi_sync_in_dbm - ps.rssi_sync_half_dbm_count;
+        st.snr = 0;
+        st.foff = 0;
+    }
+#else
+    lr20xx_radio_lora_packet_status_t ps;
+    if (lr20xx_radio_lora_get_packet_status(radio, &ps) == LR20XX_STATUS_OK) {
+        st.rssi2 = 2 * ps.rssi_pkt_in_dbm - ps.rssi_pkt_half_dbm_count;
+        st.rsig2 = 2 * ps.rssi_signal_pkt_in_dbm - ps.rssi_signal_pkt_half_dbm_count;
+        st.snr = ps.snr_pkt_raw;
+        st.foff = ps.freq_offset_hz;
+    }
+#endif
+}
+
 // Returns 0 if the packet passed CRC and length checks, otherwise the miss reason character.
 static char read_packet(uint32_t irq, uint8_t* p) {
     if (!(irq & LR20XX_SYSTEM_IRQ_RX_DONE)) return 'O';
@@ -624,13 +659,7 @@ static char read_packet(uint32_t irq, uint8_t* p) {
             lr20xx_radio_fifo_get_rx_level(radio, &lv);
             if (lv == PAYLOAD_LEN) {
                 lr20xx_radio_fifo_read_rx(radio, p, PAYLOAD_LEN);
-                lr20xx_radio_lora_packet_status_t ps;
-                if (lr20xx_radio_lora_get_packet_status(radio, &ps) == LR20XX_STATUS_OK) {
-                    st.rssi2 = 2 * ps.rssi_pkt_in_dbm - ps.rssi_pkt_half_dbm_count;
-                    st.rsig2 = 2 * ps.rssi_signal_pkt_in_dbm - ps.rssi_signal_pkt_half_dbm_count;
-                    st.snr = ps.snr_pkt_raw;
-                    st.foff = ps.freq_offset_hz;
-                }
+                pkt_status();
                 return 'E';
             }
         }
@@ -645,13 +674,7 @@ static char read_packet(uint32_t irq, uint8_t* p) {
         return 'L';
     }
     lr20xx_radio_fifo_read_rx(radio, p, PAYLOAD_LEN);
-    lr20xx_radio_lora_packet_status_t ps;
-    if (lr20xx_radio_lora_get_packet_status(radio, &ps) == LR20XX_STATUS_OK) {
-        st.rssi2 = 2 * ps.rssi_pkt_in_dbm - ps.rssi_pkt_half_dbm_count;
-        st.rsig2 = 2 * ps.rssi_signal_pkt_in_dbm - ps.rssi_signal_pkt_half_dbm_count;
-        st.snr = ps.snr_pkt_raw;
-        st.foff = ps.freq_offset_hz;
-    }
+    pkt_status();
     return 0;
 }
 
@@ -852,7 +875,7 @@ static void run_rx(void) {
                 report(true);
                 if (listen_ident) {
                     // the ident ends ~3.2 ms into the slot; give up at 6 ms (the next packet starts at the slot's end)
-                    uint64_t until = end - AIR_US + 6000u;
+                    uint64_t until = end - AIR_US + (AIR_US > 6500u ? 6000u : AIR_US - 500u);
                     bool got = false;
                     uint32_t irq = 0;
                     while (time_us_64() < until) {

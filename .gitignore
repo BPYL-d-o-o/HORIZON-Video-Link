@@ -4,6 +4,7 @@ transmitter/build/
 micro-VTx/build/
 micro-VRx/build/
 luckfox_image/build/
+pico2/build/
 
 # ---- Python environments and packaged apps
 .venv/
@@ -32,3 +33,6 @@ HorizonReceiver/
 *.swp
 .DS_Store
 Thumbs.db
+
+# ---- kernel modules (built by pico2/luckfox_modules/build_ecm.sh)
+*.ko

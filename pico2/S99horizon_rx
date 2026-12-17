@@ -1,0 +1,17 @@
+#!/bin/sh
+# Horizon ground receiver at boot on a Luckfox Pico wired to a Pico 2 + Core2021-HF receiver (board 7, pico2_rx or
+# pico2_rx_flrc, both send their output over SPI). Starts /userdata/horizon_rx/service.sh, which keeps hz_rx running.
+# Installed by pico2/install_luckfox_rx.sh.
+dir=/userdata/horizon_rx
+case "${1:-start}" in
+start)
+    [ -f "$dir/service.sh" ] || { echo "S99horizon_rx: $dir/service.sh missing"; exit 1; }
+    sh "$dir/service.sh" start
+    ;;
+stop|restart|status)
+    exec sh "$dir/service.sh" "$1"
+    ;;
+*)
+    echo "usage: $0 start|stop|restart|status"; exit 2
+    ;;
+esac

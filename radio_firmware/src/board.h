@@ -8,7 +8,8 @@
 //   HZ_BOARD_MICRO_VTX 5  micro-VTx: Luckfox Pico Mini (RV1103) host + RP2354A (no USB, SWD from the RV1103) + LR2021
 //                         (micro-VTx/, target micro_vtx)
 //   HZ_BOARD_MICRO_VRX 6  micro-VRx: RP2354A + bare LR2021 USB receiver, RECEIVE ONLY (micro-VRx/, target micro_vrx)
-//   HZ_BOARD_XIAO    7  hand-built receiver: Seeed XIAO RP2350 and Seeed Wio-LR2021 (xiao_rx)
+//   HZ_BOARD_PICO2_CORE2021 7  bench set: Raspberry Pi Pico 2 + Waveshare Core2021-HF (LR2021, 32 MHz crystal) by
+//                         wires; transmitter with a Luckfox Pico Mini as host (pico2_tx), or USB receiver (pico2_rx)
 #pragma once
 
 #include "hardware/spi.h"
@@ -18,12 +19,43 @@
 #define HZ_BOARD_GROUND_UNIT 4
 #define HZ_BOARD_MICRO_VTX 5
 #define HZ_BOARD_MICRO_VRX 6
-#define HZ_BOARD_XIAO   7
+#define HZ_BOARD_PICO2_CORE2021 7
 #ifndef HZ_BOARD
 #define HZ_BOARD HZ_BOARD_HAT
 #endif
 
-#if HZ_BOARD == HZ_BOARD_MICRO_VTX
+#if HZ_BOARD == HZ_BOARD_PICO2_CORE2021
+#define HZ_BOARD_NAME   "pico2-core2021"
+// Waveshare Core2021-HF (SKU 34522) on a Raspberry Pi Pico 2, wired by hand; the same radio pins as the mLRS Pico2
+// target (karu2003/mLRS, branch Pico2). The module has a 32 MHz crystal (no TCXO), no RF switch or PA/LNA, and only
+// DIO7, DIO8 and DIO11 reach its pads: IRQ = DIO11. Powered from the Pico 2's 3V3(OUT).
+#define RADIO_SPI       spi0
+#define PIN_RADIO_MISO  16  // SPI0 RX  <- module pad 11
+#define PIN_RADIO_NSS   17  // plain GPIO chip-select -> pad 14
+#define PIN_RADIO_SCK   18  // SPI0 SCK -> pad 13
+#define PIN_RADIO_MOSI  19  // SPI0 TX  -> pad 12
+#define PIN_RADIO_BUSY  20  // input, no pull <- pad 9
+#define PIN_RADIO_IRQ   21  // input, no pull <- pad 3 (LR2021 DIO11)
+#define PIN_RADIO_RESET 22  // output, active low -> pad 10
+#define PIN_LED         25  // the Pico 2's green LED, high = on
+#define RADIO_IRQ_DIO   LR20XX_SYSTEM_DIO_11
+#define RADIO_NO_TCXO   1   // crystal: no SetTcxoMode
+#define RADIO_NO_FRONT_END 1
+// 2.4 GHz: no front-end PA after the LR2021 (the NiceRF modules add ~20 dB, hence their -19.5 dBm). -19 = -9.5 dBm at
+// the pin, as the sub-GHz bench power; the LR2021 HF PA goes up to 24 (+12 dBm).
+#define RADIO_HF_POWER  (-19)
+// Host link (pico2_tx): the Luckfox Pico Mini's SPI0 (M0) master, mode 0, a PIO state machine is the slave
+// (LR2021_video_link docs/hardware-wiring.md). GP11 (READY to Luckfox pin 10) is not used by this protocol and stays
+// an input.
+#define PIN_HOST_SCK    14  // <- Luckfox pin 7, GPIO1_C1 SPI0_M0_CLK
+#define PIN_HOST_RX     12  // <- Luckfox pin 8, GPIO1_C2 SPI0_M0_MOSI (video records into the RP2350)
+#define PIN_HOST_TX     15  // -> Luckfox pin 9, GPIO1_C3 SPI0_M0_MISO (status frame out of the RP2350)
+#define PIN_HOST_CS     13  // <- Luckfox pin 6, GPIO1_C0 SPI0_M0_CS0
+// Text console (HZ_CONSOLE_UART, src/console_uart.c): UART0 to the Luckfox's UART3_M1 (/dev/ttyS3). The same Luckfox
+// flashes the board over SWD (header pin 15 SWCLK, pin 14 SWDIO), so no debug probe is needed on the bench.
+#define PIN_CONSOLE_TX  0   // -> Luckfox pin 13, GPIO1_D1 UART3_RX_M1
+#define PIN_CONSOLE_RX  1   // <- Luckfox pin 12, GPIO1_D0 UART3_TX_M1
+#elif HZ_BOARD == HZ_BOARD_MICRO_VTX
 #define HZ_BOARD_NAME   "micro-vtx"
 // Radio: LR2021 on SPI0, the same GPIOs as the Horizon HAT (TCXO 1.8 V, IRQ = DIO9, DIO6 = LF RF switch: the defaults
 // below). No module CE pin, no status LED (GP13 is the host's chip-select).
@@ -59,23 +91,6 @@
 // Bare chip: no 2.4 GHz front end on DIO5/7/8 (they stay at their reset state). DIO6 is still set up as the LF RF
 // switch, which only goes high while transmitting on the LF path: never on this board.
 #define RADIO_NO_HF_FRONT_END 1
-#elif HZ_BOARD == HZ_BOARD_XIAO
-#define HZ_BOARD_NAME   "xiao"
-// Seeed Wio-LR2021 on SPI0 with 470 R series resistors, as on the Ground Unit. Pins checked on the built board.
-#define RADIO_SPI       spi0
-#define PIN_RADIO_MISO  0   // D6, SPI0 RX  <- module pin 4
-#define PIN_RADIO_NSS   5   // D3, plain GPIO chip-select -> module pin 7
-#define PIN_RADIO_SCK   6   // D4, SPI0 SCK -> module pin 6
-#define PIN_RADIO_MOSI  7   // D5, SPI0 TX  -> module pin 5
-#define PIN_RADIO_BUSY  27  // D1, input, internal pull-up
-#define PIN_RADIO_IRQ   1   // D7, input (module pin 16 = LR2021 DIO11)
-#define PIN_RADIO_RESET 28  // D2, output, active low -> module pin 3
-#define PIN_LED         25  // the XIAO's user LED
-#define PIN_LED_ON      0   // active low
-#define RADIO_BUSY_PULLUP 1
-#define RADIO_IRQ_DIO   LR20XX_SYSTEM_DIO_11
-#define RADIO_TCXO_CTRL LR20XX_SYSTEM_TCXO_CTRL_3_0V
-#define RADIO_NO_FRONT_END 1
 #elif HZ_BOARD == HZ_BOARD_GROUND_UNIT
 #define HZ_BOARD_NAME   "ground-unit"
 // Seeed Wio-LR2021 module on SPI0, 470 R series resistors at the module on every radio line (Seeed's design guide).
@@ -154,8 +169,8 @@
 #define HZ_RX_ONLY 0
 #endif
 
-#if (HZ_BOARD == HZ_BOARD_GROUND_UNIT || HZ_BOARD == HZ_BOARD_XIAO) && defined(LIVE_TX)
-#error "a receiver board (ground_unit, xiao_rx)"
+#if HZ_BOARD == HZ_BOARD_GROUND_UNIT && defined(LIVE_TX)
+#error "a receiver board (ground_unit)"
 #endif
 #if HZ_RX_ONLY && defined(LIVE_TX)
 #error "a receive-only board (no PA supply) cannot run the transmitter"

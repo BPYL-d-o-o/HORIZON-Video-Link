@@ -16,6 +16,12 @@ int main(void) {
     gpio_put(PIN_LED, !PIN_LED_ON);
 #endif
     pico_get_unique_board_id_string(g_id, sizeof g_id);
+#ifdef HZ_HOST_OUT
+    host_out_init();
+#endif
+#ifdef HZ_CONSOLE_UART
+    console_uart_init();
+#endif
     sleep_ms(1500);
     who_print();
 #ifdef LIVE_TX
