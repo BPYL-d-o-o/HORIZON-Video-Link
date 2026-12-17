@@ -10,8 +10,12 @@
 # FLASH_VIA selects how the boards are flashed:
 #   luckfox (default)  over SWD from the Luckfox each Pico 2 is wired to (Luckfox header pin 15 SWCLK, 14 SWDIO,
 #                      21 GND), with OpenOCD built with the rockchipgpio driver (github.com/ipmgroup/openocd, branch
-#                      luckfox-rv1106gpio) installed in LF_OCD on the Luckfox. Hosts: TX_HOST / RX_HOST (ssh names).
-#   probe              over the debug probes on this computer: TX_PROBE / RX_PROBE (CMSIS-DAP serial numbers).
+#                      luckfox-rv1106gpio) installed on the Luckfox in LF_OCD (its install prefix).
+#                      Required: TX_HOST, RX_HOST (ssh names or user@address), LF_OCD.
+#   probe              over the debug probes on this computer. Required: TX_PROBE, RX_PROBE (CMSIS-DAP serial
+#                      numbers, e.g. from `lsusb -v` or /dev/serial/by-id).
+#   e.g.  TX_HOST=root@172.32.0.93 RX_HOST=root@172.32.0.94 LF_OCD=/oem/usr/openocd sh pico2/flash_profile.sh ...
+#         FLASH_VIA=probe TX_PROBE=E66... RX_PROBE=E66... sh pico2/flash_profile.sh ...
 # Each profile builds in its own directory (BUILD_ROOT/<profile>). LUCKFOX is the transmitter Luckfox whose service is
 # restarted afterwards (default TX_HOST; "" = do not restart). Needs PICO_SDK_PATH and arm-none-eabi-gcc in PATH.
 set -eu
@@ -22,12 +26,11 @@ freq=${2:?FREQ_HZ}
 kbps=${3:-520}
 cr=${4:-6}
 FLASH_VIA=${FLASH_VIA:-luckfox}
-TX_HOST=${TX_HOST:-luckfox-b}
-RX_HOST=${RX_HOST:-luckfox-a}
-LF_OCD=${LF_OCD:-/oem/usr/openocd}
-TX_PROBE=${TX_PROBE:-E6647C7403571D2C}
-RX_PROBE=${RX_PROBE:-E660B440072C1A2A}
-LUCKFOX=${LUCKFOX-$TX_HOST}
+need() {  # variable names that must be set for this FLASH_VIA
+    miss=
+    for v in "$@"; do eval "[ -n \"\${$v:-}\" ]" || miss="$miss $v"; done
+    [ -z "$miss" ] || { echo "FATAL FLASH_VIA=$FLASH_VIA needs:$miss (see the header of $0)"; exit 2; }
+}
 OO=${OO:-$HOME/.pico-sdk/openocd/0.12.0+dev}
 case "$mod" in
 lora) prof="lora-$freq"; tx=pico2_tx; rx=pico2_rx ;;
@@ -35,9 +38,11 @@ flrc) prof="flrc$kbps-cr$cr-$freq"; tx=pico2_tx_flrc; rx=pico2_rx_flrc ;;
 *) echo "MOD: lora | flrc"; exit 2 ;;
 esac
 case "$FLASH_VIA" in
-luckfox | probe) ;;
+luckfox) need TX_HOST RX_HOST LF_OCD ;;
+probe) need TX_PROBE RX_PROBE ;;
 *) echo "FLASH_VIA: luckfox | probe"; exit 2 ;;
 esac
+LUCKFOX=${LUCKFOX-${TX_HOST:-}}
 build=${BUILD_ROOT:-$here/build}/$prof
 cmake -S "$src" -B "$build" -DPICO_BOARD=pico2 -DHZ_FREQ_HZ="$freq" -DHZ_FLRC_KBPS="$kbps" -DHZ_FLRC_CR="$cr" >/dev/null
 cmake --build "$build" -j"$(nproc)" --target "$tx" "$rx" >"$build/build.log" 2>&1 || { tail -20 "$build/build.log"; exit 1; }

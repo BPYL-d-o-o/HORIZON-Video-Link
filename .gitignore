@@ -33,3 +33,6 @@ HorizonReceiver/
 *.swp
 .DS_Store
 Thumbs.db
+
+# ---- kernel modules (built by pico2/luckfox_modules/build_ecm.sh)
+*.ko

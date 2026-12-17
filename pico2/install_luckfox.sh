@@ -2,8 +2,8 @@
 # Installs the Horizon transmitter service on a Luckfox Pico Mini whose radio controller is a Pico 2 + Core2021-HF
 # (radio_firmware board 7, target pico2_tx, flashed separately from the computer).
 #
-#   sh pico2/install_luckfox.sh [ssh-host]        default host: luckfox-b (~/.ssh/config)
-#   sh pico2/install_luckfox.sh [ssh-host] remove  stop it, remove the autostart (files in /userdata stay)
+#   sh pico2/install_luckfox.sh HOST         HOST: ssh name or root@address of the Luckfox
+#   sh pico2/install_luckfox.sh HOST remove  stop it, remove the autostart (files in /userdata stay)
 #
 # Changes on the board:
 #   /userdata/horizon_vtx/{hz_vtx,service.sh}       the transmitter and its keep-alive service (luckfox_image/)
@@ -14,7 +14,7 @@
 set -eu
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 repo=$(dirname "$here")
-host=${1:-luckfox-b}
+host=${1:?usage: sh $0 HOST [remove]  (HOST: ssh name or root@address of the Luckfox)}
 dir=/userdata/horizon_vtx
 vtx=$repo/transmitter/build/hz_vtx
 on() { ssh -o BatchMode=yes "$host" "$@"; }

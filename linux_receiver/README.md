@@ -41,22 +41,24 @@ or a phone running QGroundControl. USB on the Pico 2 keeps working at the same t
 rustup target add armv7-unknown-linux-musleabihf
 CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=rust-lld \
     cargo build --release --target armv7-unknown-linux-musleabihf --manifest-path linux_receiver/Cargo.toml
-scp linux_receiver/target/armv7-unknown-linux-musleabihf/release/hz_rx root@172.32.0.94:/tmp/
+scp linux_receiver/target/armv7-unknown-linux-musleabihf/release/hz_rx root@LUCKFOX:/tmp/
 ```
 
 ```sh
 # by hand on the Luckfox (SPI0 enabled in /etc/luckfox.cfg); --spi-hz default 10 MHz
-/tmp/hz_rx --spi /dev/spidev0.0 --rtp 172.32.0.101:5600
-# or as a service started at boot (from the computer): builds, copies, installs /etc/init.d/S99horizon_rx
-sh pico2/install_luckfox_rx.sh luckfox-a
+/tmp/hz_rx --spi /dev/spidev0.0 --rtp 172.32.255.255:5600
+# or as a service started at boot (from the computer): builds hz_rx and usb_f_ecm.ko, copies them, installs
+# /etc/init.d/S99horizon_rx and the ECM hook (LUCKFOX: ssh name or root@address of the ground Luckfox)
+LUCKFOX_SDK=~/luckfox-pico sh pico2/install_luckfox_rx.sh LUCKFOX
 ```
 
-The Luckfox's USB network is switched from RNDIS to CDC ECM (`pico2/usb_ecm.sh`, `usb_f_ecm.ko` built from the
-Luckfox SDK kernel by `pico2/luckfox_modules/build_ecm.sh`): Android has no RNDIS host driver but takes ECM, and the
-Luckfox hands out an address by DHCP. `hz_rx` sends to the broadcast 172.32.255.255:5600, so a PC (172.32.0.101/16
-set statically), a tablet or a phone gets the picture in QGC (UDP h.265, port 5600) without any setting. Checked: PC
-(184 ms median, as with RNDIS) and a Galaxy Tab S3 (Android 9). Android 9 on Samsung drops Wi-Fi while this Ethernet
-is up.
+The Luckfox's USB network is switched from RNDIS to CDC ECM (`pico2/usb_ecm.sh`; `usb_f_ecm.ko` is not in the stock
+image, `pico2/luckfox_modules/build_ecm.sh` builds it from the Luckfox SDK during the install, or `HZ_ECM_KO=` points
+to one built before; `HZ_ECM=0` keeps RNDIS, PC only): Android has no RNDIS host driver but takes ECM, and the
+Luckfox hands out an address by DHCP. `hz_rx` sends to the broadcast of the board's /16 (172.32.255.255:5600 for the
+stock 172.32.x.x), so a PC with a static address in that /16, a tablet or a phone gets the picture in QGC (UDP
+h.265, port 5600) without any setting. Checked: PC (184 ms median, as with RNDIS), a Galaxy Tab S3 (Android 9) and a
+Pixel 7 (Android 17). Android 9 on Samsung drops Wi-Fi while this Ethernet is up; the Pixel 7 keeps both.
 
 The service (`/userdata/horizon_rx/service.sh start|stop|status|log`) restarts `hz_rx` if it exits and takes its
 arguments from `/userdata/horizon_rx/horizon_rx.conf` (`HZ_RX_ARGS`: SPI clock, RTP destinations). On the bench the

@@ -47,7 +47,7 @@ log)
     grep -h horizon_rx /var/log/messages.0 /var/log/messages 2>/dev/null | tail -n "${2:-20}"
     ;;
 run)
-    HZ_RX_ARGS="--spi /dev/spidev0.0 --rtp 172.32.0.101:5600"
+    HZ_RX_ARGS="--spi /dev/spidev0.0 --rtp 172.32.255.255:5600"  # as horizon_rx.conf: the USB subnet broadcast
     [ -f "$dir/horizon_rx.conf" ] && . "$dir/horizon_rx.conf"
     child=
     finish() {
