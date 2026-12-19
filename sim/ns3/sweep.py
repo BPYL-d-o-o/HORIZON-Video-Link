@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sweep the HORIZON link over modes, bands, TX powers, propagation and interference with ns-3.
 
-Runs the `horizon-link` example of the ns-3 `lr20xx` module (fork ipmgroup/ns-3-dev-git, branch lr20xx)
+Runs the `horizon-link` example of the ns-3 `lr20xx` module (ipmgroup/ns-3-dev-git, branch horizon-sim)
 and writes:
   OUT/raw.csv      every simulated point
   OUT/range.csv    the longest distance with video loss after block FEC <= --loss-limit % per case
@@ -29,10 +29,11 @@ MODES = {
     "2g4": ["lora:5:1000", "flrc:520:6", "flrc:1300:6", "flrc:2600:9"],
 }
 # Ground distance grid in m (drone at --drone-height).
-DIST = [500, 1000, 2000, 3000, 5000, 7000, 10000, 15000, 20000, 25000, 30000, 40000, 50000, 60000,
-        70000, 85000, 100000, 120000, 150000, 200000, 250000, 300000]
+DIST = [500, 1000, 2000, 3000, 5000, 7000, 10000, 12500, 15000, 17500, 20000, 22500, 25000, 27500, 30000,
+        32500, 35000, 37500, 40000, 42500, 45000, 47500, 50000, 55000, 60000, 65000, 70000, 75000, 80000, 85000,
+        90000, 100000, 120000, 150000, 200000]
 
-# Interference cases (applied at a fixed ground distance list, see run_interference):
+# Interference cases (run over the same DIST grid):
 #   name, band, ns-3 arguments
 INTERFERENCE = [
     ("none", "868", []),
@@ -71,6 +72,12 @@ INTERFERENCE = [
 ]
 
 
+# fspl / tworay-rician: flat earth, range capped at the radio horizon; smoothearth*: spherical earth
+# (two-ray + ITU-R P.526 diffraction), no cap
+PROPS = ("fspl", "tworay-rician", "smoothearth", "smoothearth-rician")
+FLAT = ("fspl", "tworay-rician")
+
+
 def binary(ns3_dir):
     b = os.path.join(ns3_dir, "build", "src", "lr20xx", "examples")
     for name in sorted(os.listdir(b)) if os.path.isdir(b) else []:
@@ -88,14 +95,26 @@ def run(binpath, args):
 
 
 def max_range(rows, limit):
-    """Longest distance before the first point above the loss limit (rows sorted by distance)."""
-    best = 0.0
-    for r in sorted(rows, key=lambda r: float(r["distance_m"])):
-        if float(r["video_loss_pct"]) <= limit:
-            best = float(r["distance_m"])
-        else:
-            break
-    return best
+    """Range and gaps (rows sorted by distance).
+
+    The range is the longest distance with loss <= limit; nearer distances above the limit
+    (e.g. a two-ray null of the flat or spherical earth) are returned separately as gaps instead
+    of cutting the range there.
+    """
+    pts = sorted(rows, key=lambda r: float(r["distance_m"]))
+    good = [float(r["distance_m"]) for r in pts if float(r["video_loss_pct"]) <= limit]
+    best = max(good) if good else 0.0
+    gaps = [float(r["distance_m"]) for r in pts
+            if float(r["distance_m"]) < best and float(r["video_loss_pct"]) > limit]
+    return best, gaps
+
+
+def fmt_range(r):
+    """Range cell: km, with the gaps below it in brackets."""
+    s = f"{r['range_km']:g}"
+    if r["gaps_km"]:
+        s += f" (gaps {r['gaps_km']})"
+    return s
 
 
 def main():
@@ -116,7 +135,7 @@ def main():
 
     ns3 = os.environ.get("NS3_DIR")
     if not ns3:
-        sys.exit("set NS3_DIR to the ns-3 tree with the lr20xx module (ipmgroup/ns-3-dev-git, branch lr20xx)")
+        sys.exit("set NS3_DIR to the ns-3 tree with the lr20xx module (ipmgroup/ns-3-dev-git, branch horizon-sim)")
     binpath = binary(ns3)
     os.makedirs(a.out, exist_ok=True)
     if a.quick:
@@ -130,8 +149,8 @@ def main():
     for case, band, extra in INTERFERENCE:
         for mode in MODES[band]:
             for p in powers:
-                for prop in ("fspl", "tworay-rician"):
-                    seeds = [1] if prop == "fspl" else range(1, a.seeds + 1)
+                for prop in PROPS:
+                    seeds = [1] if prop in ("fspl", "smoothearth") else range(1, a.seeds + 1)
                     for s in seeds:
                         jobs.append((case, band, mode, p, prop, s,
                                      common + extra + [f"--mode={mode}", f"--band={band}", f"--txPower={p}",
@@ -152,7 +171,7 @@ def main():
 
     fields = ["case", "seed"] + [k for k in results[0][1][0].keys() if k not in ("case", "seed")]
     with open(os.path.join(a.out, "raw.csv"), "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=fields)
+        w = csv.DictWriter(f, fieldnames=fields, lineterminator="\n")
         w.writeheader()
         for _, rows in results:
             w.writerows(rows)
@@ -172,30 +191,34 @@ def main():
                            "pkt_loss_pct": sum(float(r["pkt_loss_pct"]) for r in rs) / len(rs),
                            "video_kbps": sum(float(r["video_kbps"]) for r in rs) / len(rs),
                            "row": rs[0]})
-        rng = max_range(pooled, a.loss_limit)
+        rng, gaps = max_range(pooled, a.loss_limit)
         hor = float(by_d[min(by_d)][0]["horizon_km"]) * 1000
         first = pooled[0]["row"]
         at = {p["distance_m"]: p for p in pooled}
+        capped = min(rng, hor) if key[4] in FLAT else rng
         ranges.append({"case": key[0], "band": key[1], "mode_arg": key[2], "mode": first["mode"], "tx_dbm": key[3],
-                       "prop": key[4], "range_km": min(rng, hor) / 1000, "range_no_horizon_km": rng / 1000,
+                       "prop": key[4], "range_km": capped / 1000, "range_no_horizon_km": rng / 1000,
+                       "gaps_km": " ".join(f"{g / 1000:g}" for g in gaps if g < capped),
                        "horizon_km": round(hor / 1000, 1), "slot_us": first["slot_us"],
                        "sens_dbm": first["sens_dbm"], "link_kbps": first["link_kbps"],
                        "loss_10km_pct": round(at[10000]["video_loss_pct"], 2) if 10000 in at else ""})
     with open(os.path.join(a.out, "range.csv"), "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(ranges[0].keys()))
+        w = csv.DictWriter(f, fieldnames=list(ranges[0].keys()), lineterminator="\n")
         w.writeheader()
         w.writerows(sorted(ranges, key=lambda r: (r["band"], r["case"], r["mode"], r["prop"], float(r["tx_dbm"]))))
 
     # Markdown: range table per band and propagation (no interference), then interference table
     md = [f"# HORIZON ns-3 sweep\n",
           f"Antenna gain {a.antenna_gain} dB per side, drone {a.drone_height} m, ground {a.ground_height} m, "
-          f"speed {a.speed} m/s, Rician K {a.k_factor} dB, FEC {a.fec}, {a.slots} slots x {a.seeds} seeds. "
-          f"Range = longest distance with video loss after block FEC <= {a.loss_limit} %, capped at the radio "
-          f"horizon 4.12 (sqrt(h1) + sqrt(h2)) km (fspl and two-ray ignore earth curvature; the uncapped value is "
-          f"range_no_horizon_km in range.csv).\n"]
+          f"speed {a.speed} m/s, Rician K {a.k_factor} dB, FEC {a.fec}. "
+          f"Range = longest distance with video loss after block FEC <= {a.loss_limit} %; nearer distances above "
+          f"the limit (two-ray nulls, interference) are listed as gaps. {a.slots} slots x {a.seeds} seeds for the "
+          f"fading models, one seed for fspl and smoothearth. fspl and tworay-rician "
+          f"assume a flat earth and are capped at the radio horizon 4.12 (sqrt(h1) + sqrt(h2)) km; smoothearth "
+          f"and smoothearth-rician use a spherical earth (k = 4/3, two-ray + ITU-R P.526 diffraction), no cap.\n"]
     idx = {(r["case"], r["band"], r["mode_arg"], r["tx_dbm"], r["prop"]): r for r in ranges}
     for band in ("868", "2g4"):
-        for prop in ("fspl", "tworay-rician"):
+        for prop in PROPS:
             md.append(f"\n## {band}, {prop}, no interference: range in km\n")
             md.append("| Mode | slot ms | video kbit/s | sens dBm | " + " | ".join(f"{p} dBm" for p in powers) + " |")
             md.append("|---|---|---|---|" + "---|" * len(powers))
@@ -203,14 +226,14 @@ def main():
                 rs = [idx.get(("none", band, mode, p, prop)) for p in powers]
                 r0 = rs[0]
                 md.append(f"| {r0['mode']} | {float(r0['slot_us']) / 1000:.2f} | {float(r0['link_kbps']):.0f} | "
-                          f"{r0['sens_dbm']} | " + " | ".join(f"{r['range_km']:g}" for r in rs) + " |")
-    md.append("\n## Interference, tworay-rician: range in km\n")
+                          f"{r0['sens_dbm']} | " + " | ".join(fmt_range(r) for r in rs) + " |")
+    md.append("\n## Interference, smoothearth-rician: range in km\n")
     md.append("| Band | Case | Mode | " + " | ".join(f"{p} dBm" for p in powers) + " |")
     md.append("|---|---|---|" + "---|" * len(powers))
     for case, band, _ in INTERFERENCE:
         for mode in MODES[band]:
-            rs = [idx.get((case, band, mode, p, "tworay-rician")) for p in powers]
-            md.append(f"| {band} | {case} | {rs[0]['mode']} | " + " | ".join(f"{r['range_km']:g}" for r in rs) + " |")
+            rs = [idx.get((case, band, mode, p, "smoothearth-rician")) for p in powers]
+            md.append(f"| {band} | {case} | {rs[0]['mode']} | " + " | ".join(fmt_range(r) for r in rs) + " |")
     with open(os.path.join(a.out, "summary.md"), "w") as f:
         f.write("\n".join(md) + "\n")
     print("\n".join(md))

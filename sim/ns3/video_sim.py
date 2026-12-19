@@ -225,7 +225,7 @@ def main():
     ap.add_argument("--mode", default="flrc:520:6")
     ap.add_argument("--band", default="868")
     ap.add_argument("--tx-power", default="22")
-    ap.add_argument("--prop", default="tworay-rician")
+    ap.add_argument("--prop", default="smoothearth-rician", help="fspl, tworay-rician, smoothearth, smoothearth-rician")
     ap.add_argument("--distance", default="20000")
     ap.add_argument("--drone-height", default="100")
     ap.add_argument("--fec", default="8,4,1")
@@ -335,7 +335,7 @@ def main():
     enc.wait()
 
     with open(os.path.join(a.out, "frames.csv"), "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+        w = csv.DictWriter(f, fieldnames=list(rows[0].keys()), lineterminator="\n")
         w.writeheader()
         w.writerows(rows)
     good = [r for r in rows if not r["frozen"]]
@@ -355,7 +355,7 @@ def main():
         "psnr_p10_db": ps[len(ps) // 10] if ps else 0, "hz_rx": hz_end.replace("hz_rx: ", ""),
     }
     with open(os.path.join(a.out, "summary.csv"), "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(summary.keys()))
+        w = csv.DictWriter(f, fieldnames=list(summary.keys()), lineterminator="\n")
         w.writeheader()
         w.writerow(summary)
     for kk, v in summary.items():
