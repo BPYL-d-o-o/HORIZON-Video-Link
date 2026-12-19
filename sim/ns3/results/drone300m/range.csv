@@ -1,0 +1,469 @@
+case,band,mode_arg,mode,tx_dbm,prop,range_km,range_no_horizon_km,gaps_km,horizon_km,slot_us,sens_dbm,link_kbps,loss_10km_pct
+horizon_22dBm_5km,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,fspl,0.0,0.0,,77.2,3744,-101.50,323.79,100.0
+horizon_22dBm_5km,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,fspl,0.0,0.0,,77.2,3744,-101.50,323.79,100.0
+horizon_22dBm_5km,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,fspl,0.0,0.0,,77.2,3744,-101.50,323.79,100.0
+horizon_22dBm_5km,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,smoothearth,0.0,0.0,,77.2,3744,-101.50,323.79,100.0
+horizon_22dBm_5km,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,smoothearth,0.0,0.0,,77.2,3744,-101.50,323.79,100.0
+horizon_22dBm_5km,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,smoothearth,0.0,0.0,,77.2,3744,-101.50,323.79,100.0
+horizon_22dBm_5km,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,smoothearth-rician,0.0,0.0,,77.2,3744,-101.50,323.79,100.0
+horizon_22dBm_5km,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,smoothearth-rician,0.0,0.0,,77.2,3744,-101.50,323.79,100.0
+horizon_22dBm_5km,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,smoothearth-rician,0.0,0.0,,77.2,3744,-101.50,323.79,100.0
+horizon_22dBm_5km,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,tworay-rician,0.0,0.0,,77.2,3744,-101.50,323.79,99.98
+horizon_22dBm_5km,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,tworay-rician,0.0,0.0,,77.2,3744,-101.50,323.79,95.68
+horizon_22dBm_5km,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,tworay-rician,0.0,0.0,,77.2,3744,-101.50,323.79,94.29
+horizon_22dBm_5km,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,fspl,0.0,0.0,,77.2,1597,-99.00,759.10,100.0
+horizon_22dBm_5km,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,fspl,0.0,0.0,,77.2,1597,-99.00,759.10,100.0
+horizon_22dBm_5km,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,fspl,0.0,0.0,,77.2,1597,-99.00,759.10,100.0
+horizon_22dBm_5km,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,smoothearth,0.0,0.0,,77.2,1597,-99.00,759.10,100.0
+horizon_22dBm_5km,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,smoothearth,0.0,0.0,,77.2,1597,-99.00,759.10,100.0
+horizon_22dBm_5km,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,smoothearth,0.0,0.0,,77.2,1597,-99.00,759.10,100.0
+horizon_22dBm_5km,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,smoothearth-rician,0.0,0.0,,77.2,1597,-99.00,759.10,100.0
+horizon_22dBm_5km,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,smoothearth-rician,0.0,0.0,,77.2,1597,-99.00,759.10,99.99
+horizon_22dBm_5km,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,smoothearth-rician,0.0,0.0,,77.2,1597,-99.00,759.10,99.91
+horizon_22dBm_5km,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,tworay-rician,0.0,0.0,,77.2,1597,-99.00,759.10,99.33
+horizon_22dBm_5km,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,tworay-rician,0.0,0.0,,77.2,1597,-99.00,759.10,91.29
+horizon_22dBm_5km,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,tworay-rician,0.0,0.0,,77.2,1597,-99.00,759.10,91.03
+horizon_22dBm_5km,2g4,flrc:520:6,FLRC 520 CR 6/12,22,fspl,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+horizon_22dBm_5km,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,fspl,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+horizon_22dBm_5km,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,fspl,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+horizon_22dBm_5km,2g4,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+horizon_22dBm_5km,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+horizon_22dBm_5km,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+horizon_22dBm_5km,2g4,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth-rician,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+horizon_22dBm_5km,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth-rician,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+horizon_22dBm_5km,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth-rician,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+horizon_22dBm_5km,2g4,flrc:520:6,FLRC 520 CR 6/12,22,tworay-rician,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+horizon_22dBm_5km,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,tworay-rician,0.0,0.0,,77.2,8601,-105.00,140.95,97.63
+horizon_22dBm_5km,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,tworay-rician,0.0,0.0,,77.2,8601,-105.00,140.95,96.94
+horizon_22dBm_5km,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,fspl,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+horizon_22dBm_5km,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,fspl,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+horizon_22dBm_5km,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,fspl,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+horizon_22dBm_5km,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+horizon_22dBm_5km,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+horizon_22dBm_5km,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+horizon_22dBm_5km,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth-rician,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+horizon_22dBm_5km,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth-rician,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+horizon_22dBm_5km,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth-rician,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+horizon_22dBm_5km,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,tworay-rician,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+horizon_22dBm_5km,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,tworay-rician,0.0,0.0,,77.2,17540,-110.00,69.12,99.47
+horizon_22dBm_5km,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,tworay-rician,0.0,0.0,,77.2,17540,-110.00,69.12,99.39
+horizon_22dBm_5km_2MHz,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,fspl,32.5,32.5,,77.2,3744,-101.50,323.79,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,fspl,77.19,100.0,,77.2,3744,-101.50,323.79,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,fspl,77.19,150.0,,77.2,3744,-101.50,323.79,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,smoothearth,35.0,35.0,,77.2,3744,-101.50,323.79,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,smoothearth,50.0,50.0,,77.2,3744,-101.50,323.79,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,smoothearth,55.0,55.0,,77.2,3744,-101.50,323.79,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,smoothearth-rician,25.0,25.0,10,77.2,3744,-101.50,323.79,58.86
+horizon_22dBm_5km_2MHz,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,smoothearth-rician,42.5,42.5,,77.2,3744,-101.50,323.79,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,smoothearth-rician,47.5,47.5,,77.2,3744,-101.50,323.79,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,tworay-rician,15.0,15.0,,77.2,3744,-101.50,323.79,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,tworay-rician,50.0,50.0,,77.2,3744,-101.50,323.79,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,tworay-rician,65.0,65.0,,77.2,3744,-101.50,323.79,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,fspl,10.0,10.0,,77.2,1597,-99.00,759.10,0.46
+horizon_22dBm_5km_2MHz,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,fspl,30.0,30.0,,77.2,1597,-99.00,759.10,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,fspl,42.5,42.5,,77.2,1597,-99.00,759.10,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,smoothearth,7.0,7.0,5,77.2,1597,-99.00,759.10,100.0
+horizon_22dBm_5km_2MHz,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,smoothearth,27.5,27.5,10,77.2,1597,-99.00,759.10,100.0
+horizon_22dBm_5km_2MHz,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,smoothearth,32.5,32.5,10,77.2,1597,-99.00,759.10,28.56
+horizon_22dBm_5km_2MHz,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,smoothearth-rician,3.0,3.0,,77.2,1597,-99.00,759.10,100.0
+horizon_22dBm_5km_2MHz,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,smoothearth-rician,20.0,20.0,10,77.2,1597,-99.00,759.10,82.13
+horizon_22dBm_5km_2MHz,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,smoothearth-rician,25.0,25.0,10,77.2,1597,-99.00,759.10,53.58
+horizon_22dBm_5km_2MHz,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,tworay-rician,5.0,5.0,,77.2,1597,-99.00,759.10,44.27
+horizon_22dBm_5km_2MHz,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,tworay-rician,17.5,17.5,,77.2,1597,-99.00,759.10,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,tworay-rician,25.0,25.0,,77.2,1597,-99.00,759.10,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:520:6,FLRC 520 CR 6/12,22,fspl,47.5,47.5,,77.2,8601,-105.00,140.95,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,fspl,77.19,150.0,,77.2,8601,-105.00,140.95,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,fspl,77.19,200.0,,77.2,8601,-105.00,140.95,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth,42.5,42.5,,77.2,8601,-105.00,140.95,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth,55.0,55.0,,77.2,8601,-105.00,140.95,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth,60.0,60.0,,77.2,8601,-105.00,140.95,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth-rician,32.5,32.5,10,77.2,8601,-105.00,140.95,4.95
+horizon_22dBm_5km_2MHz,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth-rician,50.0,50.0,,77.2,8601,-105.00,140.95,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth-rician,50.0,50.0,,77.2,8601,-105.00,140.95,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:520:6,FLRC 520 CR 6/12,22,tworay-rician,25.0,25.0,,77.2,8601,-105.00,140.95,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,tworay-rician,70.0,70.0,,77.2,8601,-105.00,140.95,0.0
+horizon_22dBm_5km_2MHz,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,tworay-rician,77.19,85.0,,77.2,8601,-105.00,140.95,0.0
+horizon_22dBm_5km_2MHz,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,fspl,77.19,80.0,,77.2,17540,-110.00,69.12,0.0
+horizon_22dBm_5km_2MHz,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,fspl,77.19,200.0,,77.2,17540,-110.00,69.12,0.0
+horizon_22dBm_5km_2MHz,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,fspl,77.19,200.0,,77.2,17540,-110.00,69.12,0.0
+horizon_22dBm_5km_2MHz,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth,47.5,47.5,,77.2,17540,-110.00,69.12,0.0
+horizon_22dBm_5km_2MHz,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth,60.0,60.0,,77.2,17540,-110.00,69.12,0.0
+horizon_22dBm_5km_2MHz,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth,65.0,65.0,,77.2,17540,-110.00,69.12,0.0
+horizon_22dBm_5km_2MHz,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth-rician,35.0,35.0,,77.2,17540,-110.00,69.12,0.96
+horizon_22dBm_5km_2MHz,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth-rician,50.0,50.0,,77.2,17540,-110.00,69.12,0.0
+horizon_22dBm_5km_2MHz,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth-rician,55.0,55.0,,77.2,17540,-110.00,69.12,0.0
+horizon_22dBm_5km_2MHz,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,tworay-rician,30.0,30.0,,77.2,17540,-110.00,69.12,0.0
+horizon_22dBm_5km_2MHz,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,tworay-rician,75.0,75.0,,77.2,17540,-110.00,69.12,0.0
+horizon_22dBm_5km_2MHz,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,tworay-rician,77.19,90.0,,77.2,17540,-110.00,69.12,0.0
+none,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,fspl,32.5,32.5,,77.2,3744,-101.50,323.79,0.0
+none,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,fspl,77.19,100.0,,77.2,3744,-101.50,323.79,0.0
+none,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,fspl,77.19,150.0,,77.2,3744,-101.50,323.79,0.0
+none,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,smoothearth,35.0,35.0,,77.2,3744,-101.50,323.79,0.0
+none,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,smoothearth,50.0,50.0,,77.2,3744,-101.50,323.79,0.0
+none,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,smoothearth,55.0,55.0,,77.2,3744,-101.50,323.79,0.0
+none,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,smoothearth-rician,25.0,25.0,10,77.2,3744,-101.50,323.79,58.71
+none,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,smoothearth-rician,42.5,42.5,,77.2,3744,-101.50,323.79,0.0
+none,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,smoothearth-rician,47.5,47.5,,77.2,3744,-101.50,323.79,0.0
+none,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,tworay-rician,15.0,15.0,,77.2,3744,-101.50,323.79,0.0
+none,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,tworay-rician,50.0,50.0,,77.2,3744,-101.50,323.79,0.0
+none,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,tworay-rician,65.0,65.0,,77.2,3744,-101.50,323.79,0.0
+none,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,fspl,22.5,22.5,,77.2,1597,-99.00,759.10,0.0
+none,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,fspl,77.19,80.0,,77.2,1597,-99.00,759.10,0.0
+none,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,fspl,77.19,100.0,,77.2,1597,-99.00,759.10,0.0
+none,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,smoothearth,30.0,30.0,10,77.2,1597,-99.00,759.10,100.0
+none,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,smoothearth,50.0,50.0,,77.2,1597,-99.00,759.10,0.0
+none,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,smoothearth,50.0,50.0,,77.2,1597,-99.00,759.10,0.0
+none,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,smoothearth-rician,22.5,22.5,10,77.2,1597,-99.00,759.10,86.35
+none,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,smoothearth-rician,40.0,40.0,,77.2,1597,-99.00,759.10,0.0
+none,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,smoothearth-rician,45.0,45.0,,77.2,1597,-99.00,759.10,0.0
+none,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,tworay-rician,12.5,12.5,,77.2,1597,-99.00,759.10,0.0
+none,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,tworay-rician,42.5,42.5,,77.2,1597,-99.00,759.10,0.0
+none,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,tworay-rician,60.0,60.0,,77.2,1597,-99.00,759.10,0.0
+none,2g4,flrc:520:6,FLRC 520 CR 6/12,22,fspl,47.5,47.5,,77.2,8601,-105.00,140.95,0.0
+none,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,fspl,77.19,150.0,,77.2,8601,-105.00,140.95,0.0
+none,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,fspl,77.19,200.0,,77.2,8601,-105.00,140.95,0.0
+none,2g4,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth,42.5,42.5,,77.2,8601,-105.00,140.95,0.0
+none,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth,55.0,55.0,,77.2,8601,-105.00,140.95,0.0
+none,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth,60.0,60.0,,77.2,8601,-105.00,140.95,0.0
+none,2g4,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth-rician,32.5,32.5,10,77.2,8601,-105.00,140.95,4.95
+none,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth-rician,50.0,50.0,,77.2,8601,-105.00,140.95,0.0
+none,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth-rician,50.0,50.0,,77.2,8601,-105.00,140.95,0.0
+none,2g4,flrc:520:6,FLRC 520 CR 6/12,22,tworay-rician,25.0,25.0,,77.2,8601,-105.00,140.95,0.0
+none,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,tworay-rician,70.0,70.0,,77.2,8601,-105.00,140.95,0.0
+none,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,tworay-rician,77.19,85.0,,77.2,8601,-105.00,140.95,0.0
+none,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,fspl,77.19,80.0,,77.2,17540,-110.00,69.12,0.0
+none,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,fspl,77.19,200.0,,77.2,17540,-110.00,69.12,0.0
+none,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,fspl,77.19,200.0,,77.2,17540,-110.00,69.12,0.0
+none,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth,47.5,47.5,,77.2,17540,-110.00,69.12,0.0
+none,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth,60.0,60.0,,77.2,17540,-110.00,69.12,0.0
+none,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth,65.0,65.0,,77.2,17540,-110.00,69.12,0.0
+none,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth-rician,35.0,35.0,,77.2,17540,-110.00,69.12,0.9
+none,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth-rician,50.0,50.0,,77.2,17540,-110.00,69.12,0.0
+none,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth-rician,55.0,55.0,,77.2,17540,-110.00,69.12,0.0
+none,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,tworay-rician,30.0,30.0,,77.2,17540,-110.00,69.12,0.0
+none,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,tworay-rician,75.0,75.0,,77.2,17540,-110.00,69.12,0.0
+none,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,tworay-rician,77.19,90.0,,77.2,17540,-110.00,69.12,0.0
+wifi_20dBm_100m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,fspl,0.0,0.0,,77.2,3744,-101.50,323.79,88.19
+wifi_20dBm_100m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,fspl,1.0,1.0,,77.2,3744,-101.50,323.79,86.94
+wifi_20dBm_100m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,fspl,2.0,2.0,,77.2,3744,-101.50,323.79,86.03
+wifi_20dBm_100m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,smoothearth,0.0,0.0,,77.2,3744,-101.50,323.79,88.52
+wifi_20dBm_100m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,smoothearth,1.0,1.0,,77.2,3744,-101.50,323.79,88.24
+wifi_20dBm_100m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,smoothearth,1.0,1.0,,77.2,3744,-101.50,323.79,88.19
+wifi_20dBm_100m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,smoothearth-rician,0.0,0.0,,77.2,3744,-101.50,323.79,95.61
+wifi_20dBm_100m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,smoothearth-rician,0.5,0.5,,77.2,3744,-101.50,323.79,89.17
+wifi_20dBm_100m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,smoothearth-rician,1.0,1.0,,77.2,3744,-101.50,323.79,88.98
+wifi_20dBm_100m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,tworay-rician,0.0,0.0,,77.2,3744,-101.50,323.79,89.09
+wifi_20dBm_100m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,tworay-rician,1.0,1.0,,77.2,3744,-101.50,323.79,87.25
+wifi_20dBm_100m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,tworay-rician,1.0,1.0,,77.2,3744,-101.50,323.79,85.39
+wifi_20dBm_100m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,fspl,0.0,0.0,,77.2,1597,-99.00,759.10,49.39
+wifi_20dBm_100m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,fspl,1.0,1.0,,77.2,1597,-99.00,759.10,48.73
+wifi_20dBm_100m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,fspl,2.0,2.0,,77.2,1597,-99.00,759.10,48.22
+wifi_20dBm_100m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,smoothearth,0.0,0.0,,77.2,1597,-99.00,759.10,100.0
+wifi_20dBm_100m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,smoothearth,0.5,0.5,,77.2,1597,-99.00,759.10,49.49
+wifi_20dBm_100m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,smoothearth,1.0,1.0,,77.2,1597,-99.00,759.10,49.39
+wifi_20dBm_100m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,smoothearth-rician,0.0,0.0,,77.2,1597,-99.00,759.10,93.51
+wifi_20dBm_100m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,smoothearth-rician,0.5,0.5,,77.2,1597,-99.00,759.10,52.46
+wifi_20dBm_100m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,smoothearth-rician,0.5,0.5,,77.2,1597,-99.00,759.10,51.04
+wifi_20dBm_100m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,tworay-rician,0.0,0.0,,77.2,1597,-99.00,759.10,52.84
+wifi_20dBm_100m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,tworay-rician,1.0,1.0,,77.2,1597,-99.00,759.10,49.49
+wifi_20dBm_100m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,tworay-rician,1.0,1.0,,77.2,1597,-99.00,759.10,48.35
+wifi_20dBm_100m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,22,fspl,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_100m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,fspl,3.0,3.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_100m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,fspl,3.0,3.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_100m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_100m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth,1.0,1.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_100m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth,2.0,2.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_100m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth-rician,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_100m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth-rician,0.5,0.5,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_100m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth-rician,1.0,1.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_100m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,22,tworay-rician,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_100m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,tworay-rician,1.0,1.0,,77.2,8601,-105.00,140.95,99.64
+wifi_20dBm_100m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,tworay-rician,2.0,2.0,,77.2,8601,-105.00,140.95,97.53
+wifi_20dBm_100m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,fspl,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_100m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,fspl,2.0,2.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_100m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,fspl,3.0,3.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_100m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_100m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_100m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth,1.0,1.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_100m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth-rician,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_100m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth-rician,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_100m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth-rician,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_100m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,tworay-rician,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_100m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,tworay-rician,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_100m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,tworay-rician,1.0,1.0,,77.2,17540,-110.00,69.12,99.92
+wifi_20dBm_100m_30pct_offch,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,fspl,32.5,32.5,,77.2,3744,-101.50,323.79,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,fspl,77.19,100.0,,77.2,3744,-101.50,323.79,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,fspl,77.19,150.0,,77.2,3744,-101.50,323.79,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,smoothearth,35.0,35.0,,77.2,3744,-101.50,323.79,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,smoothearth,50.0,50.0,,77.2,3744,-101.50,323.79,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,smoothearth,55.0,55.0,,77.2,3744,-101.50,323.79,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,smoothearth-rician,25.0,25.0,10,77.2,3744,-101.50,323.79,58.82
+wifi_20dBm_100m_30pct_offch,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,smoothearth-rician,42.5,42.5,,77.2,3744,-101.50,323.79,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,smoothearth-rician,47.5,47.5,,77.2,3744,-101.50,323.79,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,tworay-rician,15.0,15.0,,77.2,3744,-101.50,323.79,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,tworay-rician,50.0,50.0,,77.2,3744,-101.50,323.79,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,tworay-rician,65.0,65.0,,77.2,3744,-101.50,323.79,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,fspl,22.5,22.5,,77.2,1597,-99.00,759.10,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,fspl,77.19,80.0,,77.2,1597,-99.00,759.10,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,fspl,77.19,100.0,,77.2,1597,-99.00,759.10,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,smoothearth,30.0,30.0,10,77.2,1597,-99.00,759.10,100.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,smoothearth,50.0,50.0,,77.2,1597,-99.00,759.10,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,smoothearth,50.0,50.0,,77.2,1597,-99.00,759.10,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,smoothearth-rician,22.5,22.5,10,77.2,1597,-99.00,759.10,86.39
+wifi_20dBm_100m_30pct_offch,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,smoothearth-rician,40.0,40.0,,77.2,1597,-99.00,759.10,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,smoothearth-rician,45.0,45.0,,77.2,1597,-99.00,759.10,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,tworay-rician,12.5,12.5,,77.2,1597,-99.00,759.10,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,tworay-rician,42.5,42.5,,77.2,1597,-99.00,759.10,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,tworay-rician,60.0,60.0,,77.2,1597,-99.00,759.10,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:520:6,FLRC 520 CR 6/12,22,fspl,47.5,47.5,,77.2,8601,-105.00,140.95,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,fspl,77.19,150.0,,77.2,8601,-105.00,140.95,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,fspl,77.19,200.0,,77.2,8601,-105.00,140.95,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth,42.5,42.5,,77.2,8601,-105.00,140.95,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth,55.0,55.0,,77.2,8601,-105.00,140.95,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth,60.0,60.0,,77.2,8601,-105.00,140.95,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth-rician,32.5,32.5,10,77.2,8601,-105.00,140.95,5.13
+wifi_20dBm_100m_30pct_offch,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth-rician,50.0,50.0,,77.2,8601,-105.00,140.95,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth-rician,50.0,50.0,,77.2,8601,-105.00,140.95,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:520:6,FLRC 520 CR 6/12,22,tworay-rician,25.0,25.0,,77.2,8601,-105.00,140.95,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,tworay-rician,70.0,70.0,,77.2,8601,-105.00,140.95,0.0
+wifi_20dBm_100m_30pct_offch,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,tworay-rician,77.19,85.0,,77.2,8601,-105.00,140.95,0.0
+wifi_20dBm_100m_30pct_offch,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,fspl,77.19,80.0,,77.2,17540,-110.00,69.12,0.0
+wifi_20dBm_100m_30pct_offch,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,fspl,77.19,200.0,,77.2,17540,-110.00,69.12,0.0
+wifi_20dBm_100m_30pct_offch,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,fspl,77.19,200.0,,77.2,17540,-110.00,69.12,0.0
+wifi_20dBm_100m_30pct_offch,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth,47.5,47.5,,77.2,17540,-110.00,69.12,0.0
+wifi_20dBm_100m_30pct_offch,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth,60.0,60.0,,77.2,17540,-110.00,69.12,0.0
+wifi_20dBm_100m_30pct_offch,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth,65.0,65.0,,77.2,17540,-110.00,69.12,0.0
+wifi_20dBm_100m_30pct_offch,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth-rician,32.5,32.5,10,77.2,17540,-110.00,69.12,1.25
+wifi_20dBm_100m_30pct_offch,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth-rician,50.0,50.0,,77.2,17540,-110.00,69.12,0.0
+wifi_20dBm_100m_30pct_offch,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth-rician,55.0,55.0,,77.2,17540,-110.00,69.12,0.0
+wifi_20dBm_100m_30pct_offch,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,tworay-rician,27.5,27.5,,77.2,17540,-110.00,69.12,0.0
+wifi_20dBm_100m_30pct_offch,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,tworay-rician,75.0,75.0,,77.2,17540,-110.00,69.12,0.0
+wifi_20dBm_100m_30pct_offch,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,tworay-rician,77.19,90.0,,77.2,17540,-110.00,69.12,0.0
+wifi_20dBm_20m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,fspl,0.0,0.0,,77.2,3744,-101.50,323.79,88.31
+wifi_20dBm_20m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,fspl,0.0,0.0,,77.2,3744,-101.50,323.79,88.24
+wifi_20dBm_20m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,fspl,0.0,0.0,,77.2,3744,-101.50,323.79,88.19
+wifi_20dBm_20m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,smoothearth,0.0,0.0,,77.2,3744,-101.50,323.79,88.49
+wifi_20dBm_20m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,smoothearth,0.0,0.0,,77.2,3744,-101.50,323.79,88.31
+wifi_20dBm_20m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,smoothearth,0.0,0.0,,77.2,3744,-101.50,323.79,88.31
+wifi_20dBm_20m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,smoothearth-rician,0.0,0.0,,77.2,3744,-101.50,323.79,95.61
+wifi_20dBm_20m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,smoothearth-rician,0.0,0.0,,77.2,3744,-101.50,323.79,89.26
+wifi_20dBm_20m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,smoothearth-rician,0.0,0.0,,77.2,3744,-101.50,323.79,89.14
+wifi_20dBm_20m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,22,tworay-rician,0.0,0.0,,77.2,3744,-101.50,323.79,89.3
+wifi_20dBm_20m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,32.5,tworay-rician,0.0,0.0,,77.2,3744,-101.50,323.79,88.98
+wifi_20dBm_20m_30pct,2g4,flrc:1300:6,FLRC 1300 CR 6/12,35.4,tworay-rician,0.0,0.0,,77.2,3744,-101.50,323.79,88.91
+wifi_20dBm_20m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,fspl,0.0,0.0,,77.2,1597,-99.00,759.10,49.49
+wifi_20dBm_20m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,fspl,0.0,0.0,,77.2,1597,-99.00,759.10,49.49
+wifi_20dBm_20m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,fspl,0.0,0.0,,77.2,1597,-99.00,759.10,49.39
+wifi_20dBm_20m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,smoothearth,0.0,0.0,,77.2,1597,-99.00,759.10,100.0
+wifi_20dBm_20m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,smoothearth,0.0,0.0,,77.2,1597,-99.00,759.10,49.49
+wifi_20dBm_20m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,smoothearth,0.0,0.0,,77.2,1597,-99.00,759.10,49.49
+wifi_20dBm_20m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,smoothearth-rician,0.0,0.0,,77.2,1597,-99.00,759.10,93.51
+wifi_20dBm_20m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,smoothearth-rician,0.0,0.0,,77.2,1597,-99.00,759.10,52.44
+wifi_20dBm_20m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,smoothearth-rician,0.0,0.0,,77.2,1597,-99.00,759.10,51.1
+wifi_20dBm_20m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,22,tworay-rician,0.0,0.0,,77.2,1597,-99.00,759.10,52.85
+wifi_20dBm_20m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,32.5,tworay-rician,0.0,0.0,,77.2,1597,-99.00,759.10,50.53
+wifi_20dBm_20m_30pct,2g4,flrc:2600:9,FLRC 2600 CR 9/12,35.4,tworay-rician,0.0,0.0,,77.2,1597,-99.00,759.10,50.43
+wifi_20dBm_20m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,22,fspl,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_20m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,fspl,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_20m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,fspl,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_20m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_20m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_20m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_20m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth-rician,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_20m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth-rician,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_20m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth-rician,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_20m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,22,tworay-rician,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_20m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,32.5,tworay-rician,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_20m_30pct,2g4,flrc:520:6,FLRC 520 CR 6/12,35.4,tworay-rician,0.0,0.0,,77.2,8601,-105.00,140.95,100.0
+wifi_20dBm_20m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,fspl,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_20m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,fspl,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_20m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,fspl,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_20m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_20m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_20m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_20m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth-rician,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_20m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth-rician,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_20m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth-rician,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_20m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,tworay-rician,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_20m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,tworay-rician,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+wifi_20dBm_20m_30pct,2g4,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,tworay-rician,0.0,0.0,,77.2,17540,-110.00,69.12,100.0
+horizon_22dBm_5km,868,flrc:260:6,FLRC 260 CR 6/12,22,fspl,0.0,0.0,,77.2,16695,-111.00,72.61,100.0
+horizon_22dBm_5km,868,flrc:260:6,FLRC 260 CR 6/12,32.5,fspl,0.0,0.0,,77.2,16695,-111.00,72.61,100.0
+horizon_22dBm_5km,868,flrc:260:6,FLRC 260 CR 6/12,35.4,fspl,0.0,0.0,,77.2,16695,-111.00,72.61,100.0
+horizon_22dBm_5km,868,flrc:260:6,FLRC 260 CR 6/12,22,smoothearth,0.0,0.0,,77.2,16695,-111.00,72.61,100.0
+horizon_22dBm_5km,868,flrc:260:6,FLRC 260 CR 6/12,32.5,smoothearth,0.0,0.0,,77.2,16695,-111.00,72.61,100.0
+horizon_22dBm_5km,868,flrc:260:6,FLRC 260 CR 6/12,35.4,smoothearth,0.0,0.0,,77.2,16695,-111.00,72.61,100.0
+horizon_22dBm_5km,868,flrc:260:6,FLRC 260 CR 6/12,22,smoothearth-rician,0.0,0.0,,77.2,16695,-111.00,72.61,99.98
+horizon_22dBm_5km,868,flrc:260:6,FLRC 260 CR 6/12,32.5,smoothearth-rician,0.0,0.0,,77.2,16695,-111.00,72.61,99.75
+horizon_22dBm_5km,868,flrc:260:6,FLRC 260 CR 6/12,35.4,smoothearth-rician,0.0,0.0,,77.2,16695,-111.00,72.61,99.72
+horizon_22dBm_5km,868,flrc:260:6,FLRC 260 CR 6/12,22,tworay-rician,0.0,0.0,,77.2,16695,-111.00,72.61,100.0
+horizon_22dBm_5km,868,flrc:260:6,FLRC 260 CR 6/12,32.5,tworay-rician,0.0,0.0,,77.2,16695,-111.00,72.61,99.75
+horizon_22dBm_5km,868,flrc:260:6,FLRC 260 CR 6/12,35.4,tworay-rician,0.0,0.0,,77.2,16695,-111.00,72.61,99.74
+horizon_22dBm_5km,868,flrc:520:6,FLRC 520 CR 6/12,22,fspl,0.0,0.0,,77.2,8601,-108.50,140.95,100.0
+horizon_22dBm_5km,868,flrc:520:6,FLRC 520 CR 6/12,32.5,fspl,0.0,0.0,,77.2,8601,-108.50,140.95,100.0
+horizon_22dBm_5km,868,flrc:520:6,FLRC 520 CR 6/12,35.4,fspl,0.0,0.0,,77.2,8601,-108.50,140.95,100.0
+horizon_22dBm_5km,868,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth,0.0,0.0,,77.2,8601,-108.50,140.95,100.0
+horizon_22dBm_5km,868,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth,0.0,0.0,,77.2,8601,-108.50,140.95,100.0
+horizon_22dBm_5km,868,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth,0.0,0.0,,77.2,8601,-108.50,140.95,100.0
+horizon_22dBm_5km,868,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth-rician,0.0,0.0,,77.2,8601,-108.50,140.95,99.97
+horizon_22dBm_5km,868,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth-rician,0.0,0.0,,77.2,8601,-108.50,140.95,99.8
+horizon_22dBm_5km,868,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth-rician,0.0,0.0,,77.2,8601,-108.50,140.95,99.8
+horizon_22dBm_5km,868,flrc:520:6,FLRC 520 CR 6/12,22,tworay-rician,0.0,0.0,,77.2,8601,-108.50,140.95,100.0
+horizon_22dBm_5km,868,flrc:520:6,FLRC 520 CR 6/12,32.5,tworay-rician,0.0,0.0,,77.2,8601,-108.50,140.95,99.53
+horizon_22dBm_5km,868,flrc:520:6,FLRC 520 CR 6/12,35.4,tworay-rician,0.0,0.0,,77.2,8601,-108.50,140.95,99.53
+horizon_22dBm_5km,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,fspl,0.0,0.0,,77.2,17540,-112.50,69.12,100.0
+horizon_22dBm_5km,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,fspl,0.0,0.0,,77.2,17540,-112.50,69.12,100.0
+horizon_22dBm_5km,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,fspl,0.0,0.0,,77.2,17540,-112.50,69.12,100.0
+horizon_22dBm_5km,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth,0.0,0.0,,77.2,17540,-112.50,69.12,100.0
+horizon_22dBm_5km,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth,0.0,0.0,,77.2,17540,-112.50,69.12,100.0
+horizon_22dBm_5km,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth,0.0,0.0,,77.2,17540,-112.50,69.12,100.0
+horizon_22dBm_5km,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth-rician,0.0,0.0,,77.2,17540,-112.50,69.12,100.0
+horizon_22dBm_5km,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth-rician,0.0,0.0,,77.2,17540,-112.50,69.12,100.0
+horizon_22dBm_5km,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth-rician,0.0,0.0,,77.2,17540,-112.50,69.12,100.0
+horizon_22dBm_5km,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,tworay-rician,0.0,0.0,,77.2,17540,-112.50,69.12,100.0
+horizon_22dBm_5km,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,tworay-rician,0.0,0.0,,77.2,17540,-112.50,69.12,100.0
+horizon_22dBm_5km,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,tworay-rician,0.0,0.0,,77.2,17540,-112.50,69.12,100.0
+horizon_22dBm_5km_2MHz,868,flrc:260:6,FLRC 260 CR 6/12,22,fspl,77.19,200.0,,77.2,16695,-111.00,72.61,0.0
+horizon_22dBm_5km_2MHz,868,flrc:260:6,FLRC 260 CR 6/12,32.5,fspl,77.19,200.0,,77.2,16695,-111.00,72.61,0.0
+horizon_22dBm_5km_2MHz,868,flrc:260:6,FLRC 260 CR 6/12,35.4,fspl,77.19,200.0,,77.2,16695,-111.00,72.61,0.0
+horizon_22dBm_5km_2MHz,868,flrc:260:6,FLRC 260 CR 6/12,22,smoothearth,50.0,50.0,,77.2,16695,-111.00,72.61,0.0
+horizon_22dBm_5km_2MHz,868,flrc:260:6,FLRC 260 CR 6/12,32.5,smoothearth,70.0,70.0,,77.2,16695,-111.00,72.61,0.0
+horizon_22dBm_5km_2MHz,868,flrc:260:6,FLRC 260 CR 6/12,35.4,smoothearth,75.0,75.0,,77.2,16695,-111.00,72.61,0.0
+horizon_22dBm_5km_2MHz,868,flrc:260:6,FLRC 260 CR 6/12,22,smoothearth-rician,42.5,42.5,,77.2,16695,-111.00,72.61,0.0
+horizon_22dBm_5km_2MHz,868,flrc:260:6,FLRC 260 CR 6/12,32.5,smoothearth-rician,60.0,60.0,,77.2,16695,-111.00,72.61,0.0
+horizon_22dBm_5km_2MHz,868,flrc:260:6,FLRC 260 CR 6/12,35.4,smoothearth-rician,65.0,65.0,,77.2,16695,-111.00,72.61,0.0
+horizon_22dBm_5km_2MHz,868,flrc:260:6,FLRC 260 CR 6/12,22,tworay-rician,50.0,50.0,,77.2,16695,-111.00,72.61,0.0
+horizon_22dBm_5km_2MHz,868,flrc:260:6,FLRC 260 CR 6/12,32.5,tworay-rician,77.19,100.0,,77.2,16695,-111.00,72.61,0.0
+horizon_22dBm_5km_2MHz,868,flrc:260:6,FLRC 260 CR 6/12,35.4,tworay-rician,77.19,100.0,,77.2,16695,-111.00,72.61,0.0
+horizon_22dBm_5km_2MHz,868,flrc:520:6,FLRC 520 CR 6/12,22,fspl,77.19,200.0,,77.2,8601,-108.50,140.95,0.0
+horizon_22dBm_5km_2MHz,868,flrc:520:6,FLRC 520 CR 6/12,32.5,fspl,77.19,200.0,,77.2,8601,-108.50,140.95,0.0
+horizon_22dBm_5km_2MHz,868,flrc:520:6,FLRC 520 CR 6/12,35.4,fspl,77.19,200.0,,77.2,8601,-108.50,140.95,0.0
+horizon_22dBm_5km_2MHz,868,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth,47.5,47.5,,77.2,8601,-108.50,140.95,0.0
+horizon_22dBm_5km_2MHz,868,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth,65.0,65.0,,77.2,8601,-108.50,140.95,0.0
+horizon_22dBm_5km_2MHz,868,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth,70.0,70.0,,77.2,8601,-108.50,140.95,0.0
+horizon_22dBm_5km_2MHz,868,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth-rician,37.5,37.5,,77.2,8601,-108.50,140.95,0.0
+horizon_22dBm_5km_2MHz,868,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth-rician,50.0,50.0,,77.2,8601,-108.50,140.95,0.0
+horizon_22dBm_5km_2MHz,868,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth-rician,60.0,60.0,,77.2,8601,-108.50,140.95,0.0
+horizon_22dBm_5km_2MHz,868,flrc:520:6,FLRC 520 CR 6/12,22,tworay-rician,45.0,45.0,,77.2,8601,-108.50,140.95,0.0
+horizon_22dBm_5km_2MHz,868,flrc:520:6,FLRC 520 CR 6/12,32.5,tworay-rician,77.19,80.0,,77.2,8601,-108.50,140.95,0.0
+horizon_22dBm_5km_2MHz,868,flrc:520:6,FLRC 520 CR 6/12,35.4,tworay-rician,77.19,90.0,,77.2,8601,-108.50,140.95,0.0
+horizon_22dBm_5km_2MHz,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,fspl,77.19,200.0,,77.2,17540,-112.50,69.12,0.0
+horizon_22dBm_5km_2MHz,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,fspl,77.19,200.0,,77.2,17540,-112.50,69.12,0.0
+horizon_22dBm_5km_2MHz,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,fspl,77.19,200.0,,77.2,17540,-112.50,69.12,0.0
+horizon_22dBm_5km_2MHz,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth,50.0,50.0,,77.2,17540,-112.50,69.12,0.0
+horizon_22dBm_5km_2MHz,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth,70.0,70.0,,77.2,17540,-112.50,69.12,0.0
+horizon_22dBm_5km_2MHz,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth,75.0,75.0,,77.2,17540,-112.50,69.12,0.0
+horizon_22dBm_5km_2MHz,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth-rician,40.0,40.0,,77.2,17540,-112.50,69.12,0.0
+horizon_22dBm_5km_2MHz,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth-rician,55.0,55.0,,77.2,17540,-112.50,69.12,0.0
+horizon_22dBm_5km_2MHz,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth-rician,60.0,60.0,,77.2,17540,-112.50,69.12,0.0
+horizon_22dBm_5km_2MHz,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,tworay-rician,47.5,47.5,,77.2,17540,-112.50,69.12,0.0
+horizon_22dBm_5km_2MHz,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,tworay-rician,77.19,85.0,,77.2,17540,-112.50,69.12,0.0
+horizon_22dBm_5km_2MHz,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,tworay-rician,77.19,100.0,,77.2,17540,-112.50,69.12,0.0
+ism_14dBm_1km_100pct,868,flrc:260:6,FLRC 260 CR 6/12,22,fspl,2.0,2.0,,77.2,16695,-111.00,72.61,100.0
+ism_14dBm_1km_100pct,868,flrc:260:6,FLRC 260 CR 6/12,32.5,fspl,7.0,7.0,,77.2,16695,-111.00,72.61,7.37
+ism_14dBm_1km_100pct,868,flrc:260:6,FLRC 260 CR 6/12,35.4,fspl,12.5,12.5,,77.2,16695,-111.00,72.61,0.0
+ism_14dBm_1km_100pct,868,flrc:260:6,FLRC 260 CR 6/12,22,smoothearth,17.5,17.5,,77.2,16695,-111.00,72.61,0.0
+ism_14dBm_1km_100pct,868,flrc:260:6,FLRC 260 CR 6/12,32.5,smoothearth,32.5,32.5,,77.2,16695,-111.00,72.61,0.0
+ism_14dBm_1km_100pct,868,flrc:260:6,FLRC 260 CR 6/12,35.4,smoothearth,37.5,37.5,,77.2,16695,-111.00,72.61,0.0
+ism_14dBm_1km_100pct,868,flrc:260:6,FLRC 260 CR 6/12,22,smoothearth-rician,12.5,12.5,,77.2,16695,-111.00,72.61,0.0
+ism_14dBm_1km_100pct,868,flrc:260:6,FLRC 260 CR 6/12,32.5,smoothearth-rician,22.5,22.5,,77.2,16695,-111.00,72.61,0.0
+ism_14dBm_1km_100pct,868,flrc:260:6,FLRC 260 CR 6/12,35.4,smoothearth-rician,27.5,27.5,,77.2,16695,-111.00,72.61,0.0
+ism_14dBm_1km_100pct,868,flrc:260:6,FLRC 260 CR 6/12,22,tworay-rician,7.0,7.0,,77.2,16695,-111.00,72.61,1.01
+ism_14dBm_1km_100pct,868,flrc:260:6,FLRC 260 CR 6/12,32.5,tworay-rician,25.0,25.0,,77.2,16695,-111.00,72.61,0.0
+ism_14dBm_1km_100pct,868,flrc:260:6,FLRC 260 CR 6/12,35.4,tworay-rician,30.0,30.0,,77.2,16695,-111.00,72.61,0.0
+ism_14dBm_1km_100pct,868,flrc:520:6,FLRC 520 CR 6/12,22,fspl,2.0,2.0,,77.2,8601,-108.50,140.95,100.0
+ism_14dBm_1km_100pct,868,flrc:520:6,FLRC 520 CR 6/12,32.5,fspl,7.0,7.0,,77.2,8601,-108.50,140.95,1.17
+ism_14dBm_1km_100pct,868,flrc:520:6,FLRC 520 CR 6/12,35.4,fspl,12.5,12.5,,77.2,8601,-108.50,140.95,0.0
+ism_14dBm_1km_100pct,868,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth,17.5,17.5,,77.2,8601,-108.50,140.95,0.0
+ism_14dBm_1km_100pct,868,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth,32.5,32.5,,77.2,8601,-108.50,140.95,0.0
+ism_14dBm_1km_100pct,868,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth,37.5,37.5,,77.2,8601,-108.50,140.95,0.0
+ism_14dBm_1km_100pct,868,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth-rician,12.5,12.5,,77.2,8601,-108.50,140.95,0.0
+ism_14dBm_1km_100pct,868,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth-rician,25.0,25.0,,77.2,8601,-108.50,140.95,0.0
+ism_14dBm_1km_100pct,868,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth-rician,27.5,27.5,,77.2,8601,-108.50,140.95,0.0
+ism_14dBm_1km_100pct,868,flrc:520:6,FLRC 520 CR 6/12,22,tworay-rician,10.0,10.0,,77.2,8601,-108.50,140.95,0.65
+ism_14dBm_1km_100pct,868,flrc:520:6,FLRC 520 CR 6/12,32.5,tworay-rician,25.0,25.0,,77.2,8601,-108.50,140.95,0.0
+ism_14dBm_1km_100pct,868,flrc:520:6,FLRC 520 CR 6/12,35.4,tworay-rician,32.5,32.5,,77.2,8601,-108.50,140.95,0.0
+ism_14dBm_1km_100pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,fspl,3.0,3.0,,77.2,17540,-112.50,69.12,100.0
+ism_14dBm_1km_100pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,fspl,15.0,15.0,,77.2,17540,-112.50,69.12,0.0
+ism_14dBm_1km_100pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,fspl,20.0,20.0,,77.2,17540,-112.50,69.12,0.0
+ism_14dBm_1km_100pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth,22.5,22.5,,77.2,17540,-112.50,69.12,0.0
+ism_14dBm_1km_100pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth,37.5,37.5,,77.2,17540,-112.50,69.12,0.0
+ism_14dBm_1km_100pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth,42.5,42.5,,77.2,17540,-112.50,69.12,0.0
+ism_14dBm_1km_100pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth-rician,12.5,12.5,,77.2,17540,-112.50,69.12,0.0
+ism_14dBm_1km_100pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth-rician,25.0,25.0,,77.2,17540,-112.50,69.12,0.0
+ism_14dBm_1km_100pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth-rician,30.0,30.0,,77.2,17540,-112.50,69.12,0.0
+ism_14dBm_1km_100pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,tworay-rician,10.0,10.0,,77.2,17540,-112.50,69.12,0.2
+ism_14dBm_1km_100pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,tworay-rician,27.5,27.5,,77.2,17540,-112.50,69.12,0.0
+ism_14dBm_1km_100pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,tworay-rician,35.0,35.0,,77.2,17540,-112.50,69.12,0.0
+lorawan_14dBm_300m_1pct,868,flrc:260:6,FLRC 260 CR 6/12,22,fspl,77.19,200.0,3 5 7 10 12.5 15 17.5 20 22.5 25 27.5 30 32.5 35 37.5 40 42.5 45 47.5 50 55 60 65 70 75,77.2,16695,-111.00,72.61,1.07
+lorawan_14dBm_300m_1pct,868,flrc:260:6,FLRC 260 CR 6/12,32.5,fspl,77.19,200.0,12.5 15 17.5 20 22.5 25 27.5 30 32.5 35 37.5 40 42.5 45 47.5 50 55 60 65 70 75,77.2,16695,-111.00,72.61,0.91
+lorawan_14dBm_300m_1pct,868,flrc:260:6,FLRC 260 CR 6/12,35.4,fspl,77.19,200.0,15 17.5 20 22.5 25 27.5 30 32.5 35 37.5 40 42.5 45 47.5 50 55 60 65 70 75,77.2,16695,-111.00,72.61,0.91
+lorawan_14dBm_300m_1pct,868,flrc:260:6,FLRC 260 CR 6/12,22,smoothearth,10.0,10.0,,77.2,16695,-111.00,72.61,0.91
+lorawan_14dBm_300m_1pct,868,flrc:260:6,FLRC 260 CR 6/12,32.5,smoothearth,20.0,20.0,,77.2,16695,-111.00,72.61,0.0
+lorawan_14dBm_300m_1pct,868,flrc:260:6,FLRC 260 CR 6/12,35.4,smoothearth,22.5,22.5,,77.2,16695,-111.00,72.61,0.0
+lorawan_14dBm_300m_1pct,868,flrc:260:6,FLRC 260 CR 6/12,22,smoothearth-rician,37.5,37.5,,77.2,16695,-111.00,72.61,0.62
+lorawan_14dBm_300m_1pct,868,flrc:260:6,FLRC 260 CR 6/12,32.5,smoothearth-rician,55.0,55.0,,77.2,16695,-111.00,72.61,0.04
+lorawan_14dBm_300m_1pct,868,flrc:260:6,FLRC 260 CR 6/12,35.4,smoothearth-rician,60.0,60.0,,77.2,16695,-111.00,72.61,0.0
+lorawan_14dBm_300m_1pct,868,flrc:260:6,FLRC 260 CR 6/12,22,tworay-rician,47.5,47.5,,77.2,16695,-111.00,72.61,0.67
+lorawan_14dBm_300m_1pct,868,flrc:260:6,FLRC 260 CR 6/12,32.5,tworay-rician,77.19,85.0,,77.2,16695,-111.00,72.61,0.45
+lorawan_14dBm_300m_1pct,868,flrc:260:6,FLRC 260 CR 6/12,35.4,tworay-rician,77.19,100.0,,77.2,16695,-111.00,72.61,0.18
+lorawan_14dBm_300m_1pct,868,flrc:520:6,FLRC 520 CR 6/12,22,fspl,77.19,200.0,,77.2,8601,-108.50,140.95,0.79
+lorawan_14dBm_300m_1pct,868,flrc:520:6,FLRC 520 CR 6/12,32.5,fspl,77.19,200.0,,77.2,8601,-108.50,140.95,0.79
+lorawan_14dBm_300m_1pct,868,flrc:520:6,FLRC 520 CR 6/12,35.4,fspl,77.19,200.0,,77.2,8601,-108.50,140.95,0.79
+lorawan_14dBm_300m_1pct,868,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth,47.5,47.5,,77.2,8601,-108.50,140.95,0.79
+lorawan_14dBm_300m_1pct,868,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth,65.0,65.0,,77.2,8601,-108.50,140.95,0.25
+lorawan_14dBm_300m_1pct,868,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth,70.0,70.0,,77.2,8601,-108.50,140.95,0.0
+lorawan_14dBm_300m_1pct,868,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth-rician,35.0,35.0,,77.2,8601,-108.50,140.95,0.71
+lorawan_14dBm_300m_1pct,868,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth-rician,50.0,50.0,,77.2,8601,-108.50,140.95,0.2
+lorawan_14dBm_300m_1pct,868,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth-rician,55.0,55.0,,77.2,8601,-108.50,140.95,0.04
+lorawan_14dBm_300m_1pct,868,flrc:520:6,FLRC 520 CR 6/12,22,tworay-rician,40.0,40.0,,77.2,8601,-108.50,140.95,0.71
+lorawan_14dBm_300m_1pct,868,flrc:520:6,FLRC 520 CR 6/12,32.5,tworay-rician,75.0,75.0,,77.2,8601,-108.50,140.95,0.62
+lorawan_14dBm_300m_1pct,868,flrc:520:6,FLRC 520 CR 6/12,35.4,tworay-rician,77.19,90.0,,77.2,8601,-108.50,140.95,0.35
+lorawan_14dBm_300m_1pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,fspl,77.19,200.0,,77.2,17540,-112.50,69.12,0.48
+lorawan_14dBm_300m_1pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,fspl,77.19,200.0,,77.2,17540,-112.50,69.12,0.48
+lorawan_14dBm_300m_1pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,fspl,77.19,200.0,,77.2,17540,-112.50,69.12,0.48
+lorawan_14dBm_300m_1pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth,50.0,50.0,,77.2,17540,-112.50,69.12,0.48
+lorawan_14dBm_300m_1pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth,70.0,70.0,,77.2,17540,-112.50,69.12,0.0
+lorawan_14dBm_300m_1pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth,75.0,75.0,,77.2,17540,-112.50,69.12,0.0
+lorawan_14dBm_300m_1pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth-rician,35.0,35.0,,77.2,17540,-112.50,69.12,0.38
+lorawan_14dBm_300m_1pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth-rician,50.0,50.0,,77.2,17540,-112.50,69.12,0.03
+lorawan_14dBm_300m_1pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth-rician,55.0,55.0,,77.2,17540,-112.50,69.12,0.0
+lorawan_14dBm_300m_1pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,tworay-rician,40.0,40.0,,77.2,17540,-112.50,69.12,0.38
+lorawan_14dBm_300m_1pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,tworay-rician,75.0,75.0,,77.2,17540,-112.50,69.12,0.14
+lorawan_14dBm_300m_1pct,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,tworay-rician,77.19,90.0,,77.2,17540,-112.50,69.12,0.03
+none,868,flrc:260:6,FLRC 260 CR 6/12,22,fspl,77.19,200.0,,77.2,16695,-111.00,72.61,0.0
+none,868,flrc:260:6,FLRC 260 CR 6/12,32.5,fspl,77.19,200.0,,77.2,16695,-111.00,72.61,0.0
+none,868,flrc:260:6,FLRC 260 CR 6/12,35.4,fspl,77.19,200.0,,77.2,16695,-111.00,72.61,0.0
+none,868,flrc:260:6,FLRC 260 CR 6/12,22,smoothearth,50.0,50.0,,77.2,16695,-111.00,72.61,0.0
+none,868,flrc:260:6,FLRC 260 CR 6/12,32.5,smoothearth,70.0,70.0,,77.2,16695,-111.00,72.61,0.0
+none,868,flrc:260:6,FLRC 260 CR 6/12,35.4,smoothearth,75.0,75.0,,77.2,16695,-111.00,72.61,0.0
+none,868,flrc:260:6,FLRC 260 CR 6/12,22,smoothearth-rician,42.5,42.5,,77.2,16695,-111.00,72.61,0.0
+none,868,flrc:260:6,FLRC 260 CR 6/12,32.5,smoothearth-rician,60.0,60.0,,77.2,16695,-111.00,72.61,0.0
+none,868,flrc:260:6,FLRC 260 CR 6/12,35.4,smoothearth-rician,65.0,65.0,,77.2,16695,-111.00,72.61,0.0
+none,868,flrc:260:6,FLRC 260 CR 6/12,22,tworay-rician,50.0,50.0,,77.2,16695,-111.00,72.61,0.0
+none,868,flrc:260:6,FLRC 260 CR 6/12,32.5,tworay-rician,77.19,100.0,,77.2,16695,-111.00,72.61,0.0
+none,868,flrc:260:6,FLRC 260 CR 6/12,35.4,tworay-rician,77.19,100.0,,77.2,16695,-111.00,72.61,0.0
+none,868,flrc:520:6,FLRC 520 CR 6/12,22,fspl,77.19,200.0,,77.2,8601,-108.50,140.95,0.0
+none,868,flrc:520:6,FLRC 520 CR 6/12,32.5,fspl,77.19,200.0,,77.2,8601,-108.50,140.95,0.0
+none,868,flrc:520:6,FLRC 520 CR 6/12,35.4,fspl,77.19,200.0,,77.2,8601,-108.50,140.95,0.0
+none,868,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth,47.5,47.5,,77.2,8601,-108.50,140.95,0.0
+none,868,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth,65.0,65.0,,77.2,8601,-108.50,140.95,0.0
+none,868,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth,70.0,70.0,,77.2,8601,-108.50,140.95,0.0
+none,868,flrc:520:6,FLRC 520 CR 6/12,22,smoothearth-rician,37.5,37.5,,77.2,8601,-108.50,140.95,0.0
+none,868,flrc:520:6,FLRC 520 CR 6/12,32.5,smoothearth-rician,50.0,50.0,,77.2,8601,-108.50,140.95,0.0
+none,868,flrc:520:6,FLRC 520 CR 6/12,35.4,smoothearth-rician,60.0,60.0,,77.2,8601,-108.50,140.95,0.0
+none,868,flrc:520:6,FLRC 520 CR 6/12,22,tworay-rician,45.0,45.0,,77.2,8601,-108.50,140.95,0.0
+none,868,flrc:520:6,FLRC 520 CR 6/12,32.5,tworay-rician,77.19,80.0,,77.2,8601,-108.50,140.95,0.0
+none,868,flrc:520:6,FLRC 520 CR 6/12,35.4,tworay-rician,77.19,90.0,,77.2,8601,-108.50,140.95,0.0
+none,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,fspl,77.19,200.0,,77.2,17540,-112.50,69.12,0.0
+none,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,fspl,77.19,200.0,,77.2,17540,-112.50,69.12,0.0
+none,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,fspl,77.19,200.0,,77.2,17540,-112.50,69.12,0.0
+none,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth,50.0,50.0,,77.2,17540,-112.50,69.12,0.0
+none,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth,70.0,70.0,,77.2,17540,-112.50,69.12,0.0
+none,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth,75.0,75.0,,77.2,17540,-112.50,69.12,0.0
+none,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,smoothearth-rician,40.0,40.0,,77.2,17540,-112.50,69.12,0.0
+none,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,smoothearth-rician,55.0,55.0,,77.2,17540,-112.50,69.12,0.0
+none,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,smoothearth-rician,60.0,60.0,,77.2,17540,-112.50,69.12,0.0
+none,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,22,tworay-rician,47.5,47.5,,77.2,17540,-112.50,69.12,0.0
+none,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,32.5,tworay-rician,77.19,85.0,,77.2,17540,-112.50,69.12,0.0
+none,868,lora:5:1000,LoRa SF5 BW1000 CR 4/5,35.4,tworay-rician,77.19,100.0,,77.2,17540,-112.50,69.12,0.0
