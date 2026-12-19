@@ -30,6 +30,26 @@ build/src/lr20xx/examples/ns3-dev-horizon-link-optimized --mode=flrc:2600:9 --ba
 `--help` lists every option (antenna gain, heights, speed, K factor, interferer type/power/distance/
 duty/bandwidth/offset, capture).
 
+## Real video through the simulated link
+
+`video_sim.py` encodes a clip (576x320, 30 fps, x265 at the link's video rate), runs it slot by slot
+through the transmitter's own scheduler (`transmitter/scheduler.h` via `test_sched_dump`: 231-byte
+symbols, block FEC, frame skip on backlog), applies the ns-3 channel per slot (`horizon-link --trace`:
+missed, or received with N wrong bytes), decodes the receiver lines with the real `hz_rx` and writes
+`compare.mp4` (sent | received as a display shows it, frozen frames marked, PSNR), `frames.csv` and
+`summary.csv`.
+
+```sh
+cc -O2 transmitter/test/test_sched_dump.c -lpthread -o transmitter/build/test_sched_dump
+(cd linux_receiver && cargo build --release)
+NS3_DIR=../ns-3-dev /usr/bin/python3 sim/ns3/video_sim.py /tmp/v --source clip.mp4 \
+    --mode flrc:520:6 --band 868 --tx-power 22 --distance 40000 --drone-height 300
+NS3_DIR=../ns-3-dev bash sim/ns3/video_cases.sh clip.mp4 /tmp/v   # 10 cases near the range limits
+```
+
+Needs numpy and Pillow (`/usr/bin/python3` on this bench). Each frame carries a 24-byte SEI with its
+index so received frames are matched to the source.
+
 ## What is modelled
 
 - Slot schedule as in `radio_firmware/src/radio.h`: FLRC slot = time on air + 506 us, LoRa 17.54 ms,
